@@ -256,9 +256,11 @@ export function renderSafeMarkdown(markdownText) {
     // 4. 單行獨立圖片段落（放大置中呈現更美觀）
     const soloImgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
     if (soloImgMatch && isSafeImageUrl(soloImgMatch[2])) {
-      const alt = escapeHtml(soloImgMatch[1].trim() || "筆記圖片");
+      const rawAlt = soloImgMatch[1].trim();
+      const isGenericAlt = !rawAlt || /^(image|筆記圖片|screenshot)$/i.test(rawAlt);
+      const alt = escapeHtml(rawAlt || "筆記圖片");
       const srcUrl = escapeHtml(soloImgMatch[2].trim());
-      const caption = soloImgMatch[1].trim()
+      const caption = !isGenericAlt
         ? `<figcaption class="md-figcaption">${alt}</figcaption>`
         : "";
       blocks.push(
@@ -268,15 +270,50 @@ export function renderSafeMarkdown(markdownText) {
       continue;
     }
 
-    // 5. 引言區塊 >
+    // 5. 引言／重點區塊 >（支援 6 種顏色標記 [!BLUE]/[!RED]/[!YELLOW]/[!GREEN]/[!PURPLE]/[!GRAY]）
     if (trimmed.startsWith(">")) {
       const quoteLines = [];
       while (i < lines.length && lines[i].trim().startsWith(">")) {
         quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
         i += 1;
       }
+      let tone = "blue";
+      const QUOTE_TONE_ALIASES = {
+        BLUE: "blue",
+        INFO: "blue",
+        NOTE: "blue",
+        RED: "red",
+        DANGER: "red",
+        CAUTION: "red",
+        YELLOW: "yellow",
+        WARN: "yellow",
+        WARNING: "yellow",
+        GREEN: "green",
+        TIP: "green",
+        SUCCESS: "green",
+        PURPLE: "purple",
+        IMPORTANT: "purple",
+        GRAY: "gray",
+        GREY: "gray",
+        QUOTE: "gray"
+      };
+      if (quoteLines.length > 0) {
+        const tagMatch = quoteLines[0].match(/^\[!([A-Za-z]+)\]\s*(.*)$/);
+        if (tagMatch) {
+          const mapped = QUOTE_TONE_ALIASES[tagMatch[1].toUpperCase()];
+          if (mapped) {
+            tone = mapped;
+            if (tagMatch[2]) {
+              quoteLines[0] = tagMatch[2];
+            } else {
+              quoteLines.shift();
+            }
+          }
+        }
+      }
+      const bodyHtml = quoteLines.map((q) => renderInline(q)).join("<br />");
       blocks.push(
-        `<blockquote class="md-quote">${quoteLines.map((q) => renderInline(q)).join("<br />")}</blockquote>`
+        `<blockquote class="md-quote md-quote-${tone}">${bodyHtml}</blockquote>`
       );
       continue;
     }

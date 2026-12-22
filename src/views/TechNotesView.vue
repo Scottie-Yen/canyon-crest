@@ -33,6 +33,15 @@ const OL_STYLE_OPTIONS = [
   { id: "roman", label: "i. ii. iii. 羅馬數字" }
 ];
 
+const QUOTE_COLOR_OPTIONS = [
+  { id: "blue", label: "藍色・重點資訊", tag: "", swatch: "#0284c7", placeholder: "重點整理內容" },
+  { id: "red", label: "紅色・危險／禁止", tag: "[!RED] ", swatch: "#dc2626", placeholder: "危險警告或禁止事項" },
+  { id: "yellow", label: "黃色・注意／提醒", tag: "[!YELLOW] ", swatch: "#d97706", placeholder: "安全注意事項" },
+  { id: "green", label: "綠色・技巧／正確", tag: "[!GREEN] ", swatch: "#16a34a", placeholder: "正確操作或實用技巧" },
+  { id: "purple", label: "紫色・進階／補充", tag: "[!PURPLE] ", swatch: "#7c3aed", placeholder: "補充說明或進階系統" },
+  { id: "gray", label: "灰色・一般備註", tag: "[!GRAY] ", swatch: "#64748b", placeholder: "一般引言或備註" }
+];
+
 const ZH_NUMS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
 const ROMAN_LOWER = [
   "",
@@ -110,7 +119,7 @@ function parseChineseNumber(str) {
   return null;
 }
 
-const openToolMenu = ref(""); // "" | "ul" | "ol"
+const openToolMenu = ref(""); // "" | "ul" | "ol" | "quote"
 
 const VISIBILITY_META = {
   private: { label: "🔒 僅限自己", short: "僅限自己", desc: "只有你自己看得到" },
@@ -826,6 +835,48 @@ function applyOlStyle(styleId) {
   });
 }
 
+function applyQuoteColor(option) {
+  openToolMenu.value = "";
+  const el = textareaRef.value;
+  if (!el) {
+    editor.content_md += `\n> ${option.tag}${option.placeholder}\n`;
+    return;
+  }
+  const text = editor.content_md;
+  const start = el.selectionStart ?? text.length;
+  const end = el.selectionEnd ?? start;
+  const { lineStart, lineEnd } = getSelectedLineRange(text, start, end);
+  const block = text.slice(lineStart, lineEnd);
+
+  if (!block.trim()) {
+    const prefix = `> ${option.tag}`;
+    const inserted = `${prefix}${option.placeholder}`;
+    editor.content_md = text.slice(0, lineStart) + inserted + text.slice(lineEnd);
+    nextTick(() => {
+      el.focus();
+      const pos = lineStart + prefix.length;
+      el.setSelectionRange(pos, pos + option.placeholder.length);
+    });
+    return;
+  }
+
+  const lines = block.split("\n");
+  const nextLines = lines.map((line, idx) => {
+    let body = line.trim().replace(/^>\s?/, "");
+    if (idx === 0) {
+      body = body.replace(/^\[![A-Za-z]+\]\s*/, "");
+      return `> ${option.tag}${body}`;
+    }
+    return `> ${body}`;
+  });
+  const replaced = nextLines.join("\n");
+  editor.content_md = text.slice(0, lineStart) + replaced + text.slice(lineEnd);
+  nextTick(() => {
+    el.focus();
+    el.setSelectionRange(lineStart, lineStart + replaced.length);
+  });
+}
+
 function computeNextLinePrefix(currentLine) {
   // 待辦核取
   let m = currentLine.match(/^(\s*)([-*+]\s+\[[ xX]\]\s+)(.*)$/);
@@ -916,6 +967,29 @@ function handleTextareaKeydown(event) {
         });
       } else {
         const insertion = `\n${listInfo.indent}${listInfo.nextPrefix}`;
+        editor.content_md = text.slice(0, pos) + insertion + text.slice(pos);
+        nextTick(() => {
+          el.focus();
+          const nextPos = pos + insertion.length;
+          el.setSelectionRange(nextPos, nextPos);
+        });
+      }
+      return;
+    }
+
+    // 重點區塊（>）換行自動延續 >，空白行再按 Enter 離開區塊
+    const quoteMatch = currentLine.match(/^(\s*>\s?)(.*)$/);
+    if (quoteMatch) {
+      event.preventDefault();
+      const bodyOnly = quoteMatch[2].replace(/^\[![A-Za-z]+\]\s*/, "").trim();
+      if (!bodyOnly && !quoteMatch[2].trim()) {
+        editor.content_md = text.slice(0, lineStart) + text.slice(pos);
+        nextTick(() => {
+          el.focus();
+          el.setSelectionRange(lineStart, lineStart);
+        });
+      } else {
+        const insertion = `\n> `;
         editor.content_md = text.slice(0, pos) + insertion + text.slice(pos);
         nextTick(() => {
           el.focus();
@@ -1932,7 +2006,34 @@ onBeforeUnmount(() => {
               ⇥ 縮排
             </button>
 
-            <button type="button" class="md-tool-btn" title="重點提醒區塊" @click="insertLinePrefix('> ', '安全注意事項')">❝ 重點</button>
+            <!-- 重點區塊多色下拉 -->
+            <div class="md-menu-wrap">
+              <button
+                type="button"
+                :class="['md-tool-btn', { active: openToolMenu === 'quote' }]"
+                title="選擇重點提醒區塊顏色"
+                @click="toggleToolMenu('quote')"
+                @blur="openToolMenu === 'quote' && (openToolMenu = '')"
+              >
+                ❝ 重點 ▾
+              </button>
+              <div
+                v-if="openToolMenu === 'quote'"
+                class="md-tool-menu"
+                @mousedown.prevent
+              >
+                <button
+                  v-for="opt in QUOTE_COLOR_OPTIONS"
+                  :key="opt.id"
+                  type="button"
+                  class="md-tool-menu-item md-quote-opt"
+                  @click="applyQuoteColor(opt)"
+                >
+                  <span class="quote-swatch" :style="{ backgroundColor: opt.swatch }"></span>
+                  <span>{{ opt.label }}</span>
+                </button>
+              </div>
+            </div>
             <button type="button" class="md-tool-btn" title="超連結或影片連結" @click="insertLinkTemplate">🔗 連結</button>
             <button
               type="button"
@@ -3274,6 +3375,36 @@ onBeforeUnmount(() => {
   border-radius: 0 8px 8px 0;
 }
 
+.markdown-body :deep(.md-quote-red) {
+  border-left-color: #dc2626;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.markdown-body :deep(.md-quote-yellow) {
+  border-left-color: #d97706;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.markdown-body :deep(.md-quote-green) {
+  border-left-color: #16a34a;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.markdown-body :deep(.md-quote-purple) {
+  border-left-color: #7c3aed;
+  background: #f5f3ff;
+  color: #5b21b6;
+}
+
+.markdown-body :deep(.md-quote-gray) {
+  border-left-color: #64748b;
+  background: #f8fafc;
+  color: #334155;
+}
+
 .markdown-body :deep(.md-inline-code) {
   background: #f1f5f9;
   color: #0f172a;
@@ -3818,6 +3949,19 @@ onBeforeUnmount(() => {
 .md-tool-menu-item:hover {
   background: #f0f9ff;
   color: #0369a1;
+}
+
+.md-quote-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quote-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  flex-shrink: 0;
 }
 
 .view-mode-switch {

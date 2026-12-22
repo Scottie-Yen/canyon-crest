@@ -6,7 +6,6 @@ export function wgs84ToTwd97(lat, lon) {
   const f = 1 / 298.257222101 // 扁率
   const b = a * (1 - f)
   const e2 = (a * a - b * b) / (a * a)
-  const ep2 = e2 / (1 - e2)
   const k0 = 0.9999
   const dx = 250000 // 東移量 250,000 公尺
   const dy = 0
@@ -81,9 +80,22 @@ export function parseGpxContent(xmlText, fallbackName = "未命名路線", optio
   const nameNode = doc.querySelector('trk > name') || doc.querySelector('metadata > name')
   const routeName = nameNode ? nameNode.textContent.trim() : fallbackName
 
-  let rawPoints = Array.from(doc.querySelectorAll('trkpt'))
-  if (rawPoints.length === 0) {
-    rawPoints = Array.from(doc.querySelectorAll('rtept'))
+  const rawPoints = []
+  const trkSegs = Array.from(doc.querySelectorAll('trkseg'))
+  if (trkSegs.length > 0) {
+    trkSegs.forEach((seg, segIdx) => {
+      for (const pt of Array.from(seg.querySelectorAll('trkpt'))) {
+        rawPoints.push({ node: pt, segmentIndex: segIdx })
+      }
+    })
+  } else {
+    let nodes = Array.from(doc.querySelectorAll('trkpt'))
+    if (nodes.length === 0) {
+      nodes = Array.from(doc.querySelectorAll('rtept'))
+    }
+    for (const pt of nodes) {
+      rawPoints.push({ node: pt, segmentIndex: 0 })
+    }
   }
 
   if (rawPoints.length === 0) {
@@ -97,7 +109,8 @@ export function parseGpxContent(xmlText, fallbackName = "未命名路線", optio
   let minEle = Infinity
   let prevEle = null
 
-  const points = rawPoints.map((pt, index) => {
+  const points = rawPoints.map((entry, index) => {
+    const pt = entry.node
     const lat = parseFloat(pt.getAttribute('lat'))
     const lon = parseFloat(pt.getAttribute('lon'))
 
@@ -108,21 +121,23 @@ export function parseGpxContent(xmlText, fallbackName = "未命名路線", optio
     const timeNode = pt.querySelector('time')
     const time = timeNode ? timeNode.textContent.trim() : null
 
-    let segmentDist = 0
     let eleDiff = 0
 
     if (index > 0) {
-      const prevPt = rawPoints[index - 1]
-      const prevLat = parseFloat(prevPt.getAttribute('lat'))
-      const prevLon = parseFloat(prevPt.getAttribute('lon'))
-      segmentDist = calcDistanceMeters(prevLat, prevLon, lat, lon)
-      totalDistanceMeters += segmentDist
+      const prevEntry = rawPoints[index - 1]
+      const prevLat = parseFloat(prevEntry.node.getAttribute('lat'))
+      const prevLon = parseFloat(prevEntry.node.getAttribute('lon'))
+      const segmentDist = calcDistanceMeters(prevLat, prevLon, lat, lon)
+      const isSegBreak = entry.segmentIndex !== prevEntry.segmentIndex && segmentDist > 500
 
-      eleDiff = ele - prevEle
-      if (eleDiff > 0.5) {
-        totalAscent += eleDiff
-      } else if (eleDiff < -0.5) {
-        totalDescent += Math.abs(eleDiff)
+      if (!isSegBreak) {
+        totalDistanceMeters += segmentDist
+        eleDiff = ele - prevEle
+        if (eleDiff > 0.5) {
+          totalAscent += eleDiff
+        } else if (eleDiff < -0.5) {
+          totalDescent += Math.abs(eleDiff)
+        }
       }
     }
 
@@ -132,6 +147,7 @@ export function parseGpxContent(xmlText, fallbackName = "未命名路線", optio
 
     return {
       index,
+      segmentIndex: entry.segmentIndex,
       lat,
       lon,
       ele: Math.round(ele * 10) / 10,
@@ -265,15 +281,36 @@ export function buildExportGpx(gpxData, annotations = []) {
     })
     .join("\n");
 
-  // 3. 保留完整原始軌跡點 (<trkpt>)
-  const trkptsXml = (gpxData.points || [])
-    .map((pt) => {
-      const timeTag = pt.time ? `\n        <time>${escapeXml(pt.time)}</time>` : "";
-      return `      <trkpt lat="${pt.lat}" lon="${pt.lon}">
+  // 3. 保留完整原始軌跡點 (<trkpt>)；若包含多段合併標記 (segmentIndex) 則自動拆分為多個 <trkseg>
+  const groupedSegments = []
+  let curSeg = []
+  let curSegIdx = null
+  for (const pt of gpxData.points || []) {
+    const segIdx = pt.segmentIndex ?? 0
+    if (curSeg.length > 0 && segIdx !== curSegIdx) {
+      groupedSegments.push(curSeg)
+      curSeg = []
+    }
+    curSegIdx = segIdx
+    curSeg.push(pt)
+  }
+  if (curSeg.length > 0) {
+    groupedSegments.push(curSeg)
+  }
+
+  const trksegsXml = groupedSegments
+    .map((segPts) => {
+      const ptsXml = segPts
+        .map((pt) => {
+          const timeTag = pt.time ? `\n        <time>${escapeXml(pt.time)}</time>` : ""
+          return `      <trkpt lat="${pt.lat}" lon="${pt.lon}">
         <ele>${pt.ele}</ele>${timeTag}
-      </trkpt>`;
+      </trkpt>`
+        })
+        .join("\n")
+      return `    <trkseg>\n${ptsXml}\n    </trkseg>`
     })
-    .join("\n");
+    .join("\n")
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="CanyonCrest" xmlns="http://www.topografix.com/GPX/1/1">
@@ -282,11 +319,9 @@ export function buildExportGpx(gpxData, annotations = []) {
   </metadata>
 ${originalWptsXml ? originalWptsXml + "\n" : ""}${customWptsXml ? customWptsXml + "\n" : ""}  <trk>
     <name>${routeName}</name>
-    <trkseg>
-${trkptsXml}
-    </trkseg>
+${trksegsXml}
   </trk>
-</gpx>`;
+</gpx>`
 }
 
 /**
@@ -324,13 +359,21 @@ export function recalculateGpxTrack(rawPoints, previousName = "未命名路線")
 
     if (index > 0) {
       const prev = rawPoints[index - 1];
-      totalDistanceMeters += calcDistanceMeters(prev.lat, prev.lon, lat, lon);
+      const segDist = calcDistanceMeters(prev.lat, prev.lon, lat, lon);
+      const isSegBreak =
+        pt.segmentIndex !== undefined &&
+        prev.segmentIndex !== undefined &&
+        pt.segmentIndex !== prev.segmentIndex &&
+        segDist > 500;
 
-      const eleDiff = ele - prevEle;
-      if (eleDiff > 0.5) {
-        totalAscent += eleDiff;
-      } else if (eleDiff < -0.5) {
-        totalDescent += Math.abs(eleDiff);
+      if (!isSegBreak) {
+        totalDistanceMeters += segDist;
+        const eleDiff = ele - prevEle;
+        if (eleDiff > 0.5) {
+          totalAscent += eleDiff;
+        } else if (eleDiff < -0.5) {
+          totalDescent += Math.abs(eleDiff);
+        }
       }
     }
 
@@ -411,4 +454,117 @@ export function trimTrackBetweenIndices(points = [], indexA, indexB) {
   if (end - start <= 1) return points;
 
   return [...points.slice(0, start + 1), ...points.slice(end)];
+}
+
+/**
+ * 中段路徑替換：將 indexA 與 indexB 之間的區段替換為使用者自繪的 newMidPoints
+ * 若使用者由後往前點選（indexA > indexB），會自動反轉自繪點維持軌跡方向順暢
+ */
+export function replaceTrackSegment(points = [], indexA, indexB, newMidPoints = []) {
+  if (!Array.isArray(points) || points.length < 2) return points || [];
+  const reversed = indexA > indexB;
+  const start = Math.max(0, Math.min(indexA, indexB));
+  const end = Math.min(points.length - 1, Math.max(indexA, indexB));
+  if (start === end) return points;
+
+  const startPt = points[start];
+  const endPt = points[end];
+  const orderedDraft = reversed ? [...newMidPoints].reverse() : [...newMidPoints];
+  const segIndex = startPt.segmentIndex ?? 0;
+  const startEle = Number.isFinite(Number(startPt.ele)) ? Number(startPt.ele) : 0;
+  const endEle = Number.isFinite(Number(endPt.ele)) ? Number(endPt.ele) : startEle;
+  const totalSteps = orderedDraft.length + 1;
+
+  const normalizedMid = orderedDraft.map((pt, i) => {
+    const rawEle = pt?.ele !== null && pt?.ele !== undefined ? Number(pt.ele) : NaN;
+    const ele = Number.isFinite(rawEle)
+      ? Math.round(rawEle * 10) / 10
+      : Math.round((startEle + ((endEle - startEle) * (i + 1)) / totalSteps) * 10) / 10;
+    return {
+      lat: Number(pt.lat),
+      lon: Number(pt.lon),
+      ele,
+      time: null,
+      segmentIndex: segIndex
+    };
+  });
+
+  return [...points.slice(0, start + 1), ...normalizedMid, ...points.slice(end)];
+}
+
+/**
+ * 取得單一軌跡最早的有效時間戳記（毫秒），無時間則回傳 null
+ */
+export function getTrackStartTimestampMs(points = []) {
+  for (const pt of points || []) {
+    if (pt?.time) {
+      const ms = Date.parse(pt.time);
+      if (Number.isFinite(ms)) return ms;
+    }
+  }
+  return null;
+}
+
+/**
+ * 將多份已解析的 GPX 軌跡依序串接合併為單一完整軌跡（保留各段 segmentIndex、航點與標註）
+ */
+export function mergeGpxTracks(trackItems = [], mergedName = "") {
+  const valid = (trackItems || []).filter((t) => Array.isArray(t?.points) && t.points.length > 0);
+  if (valid.length === 0) {
+    throw new Error("沒有可合併的有效軌跡點");
+  }
+
+  const combinedPoints = [];
+  const combinedWaypoints = [];
+  const combinedAnnotations = [];
+  const seenWptKeys = new Set();
+
+  let segOffset = 0;
+  valid.forEach((item, tIdx) => {
+    let maxSegInItem = 0;
+    for (const pt of item.points) {
+      const localSeg = pt.segmentIndex ?? 0;
+      if (localSeg > maxSegInItem) maxSegInItem = localSeg;
+      combinedPoints.push({
+        ...pt,
+        segmentIndex: segOffset + localSeg
+      });
+    }
+    segOffset += maxSegInItem + 1;
+
+    for (const wpt of item.waypoints || []) {
+      const key = `${(wpt.name || "").trim()}:${Number(wpt.lat).toFixed(4)}:${Number(wpt.lon).toFixed(4)}`;
+      if (seenWptKeys.has(key)) continue;
+      seenWptKeys.add(key);
+      combinedWaypoints.push({
+        ...wpt,
+        id: `wpt-m-${tIdx}-${combinedWaypoints.length}`
+      });
+    }
+
+    for (const note of item.annotations || []) {
+      combinedAnnotations.push({
+        ...note,
+        id: note.id || Date.now() + combinedAnnotations.length
+      });
+    }
+  });
+
+  const finalName =
+    (mergedName || "").trim() ||
+    (valid.length === 1 ? valid[0].name : `${valid[0].name} 等 ${valid.length} 段合併`);
+
+  const recalculated = recalculateGpxTrack(combinedPoints, finalName);
+  const alignedWaypoints = realignItemsToPoints(combinedWaypoints, recalculated.points);
+  const alignedAnnotations = realignItemsToPoints(combinedAnnotations, recalculated.points).sort(
+    (a, b) => a.pointIndex - b.pointIndex
+  );
+
+  return {
+    gpxData: {
+      ...recalculated,
+      waypoints: alignedWaypoints
+    },
+    annotations: alignedAnnotations
+  };
 }

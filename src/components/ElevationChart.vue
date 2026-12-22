@@ -17,10 +17,27 @@ const props = defineProps({
   focusedPointIndex: {
     type: Number,
     default: null
+  },
+  trackName: {
+    type: String,
+    default: ""
+  },
+  trackColor: {
+    type: String,
+    default: "#0284c7"
+  },
+  trackStats: {
+    type: String,
+    default: ""
   }
 });
 
 const emit = defineEmits(["select-point", "view-annotation", "view-waypoint"]);
+
+const chartUid = Math.random().toString(36).slice(2, 9);
+const gradId = `eleGrad-${chartUid}`;
+const clipId = `plotClip-${chartUid}`;
+const strokeColor = computed(() => props.trackColor || "#0284c7");
 
 const width = 920;
 const height = 300;
@@ -328,8 +345,15 @@ function getTooltipBoxX(x, boxW = 260) {
 <template>
   <div class="chart-wrapper">
     <div class="chart-header">
-      <div>
-        <h3 class="chart-title">海拔落差剖面圖</h3>
+      <div class="chart-title-block">
+        <div class="chart-title-row">
+          <h3 class="chart-title">海拔落差剖面圖</h3>
+          <span v-if="trackName" class="chart-track-pill">
+            <i class="chart-track-dot" :style="{ backgroundColor: strokeColor }"></i>
+            <span class="chart-track-name">{{ trackName }}</span>
+            <span v-if="trackStats" class="chart-track-stats">{{ trackStats }}</span>
+          </span>
+        </div>
         <p class="chart-sub">
           支援<strong>滾輪縮放、按住拖曳平移</strong>；點擊曲線上任意位置可新增文字與照片
         </p>
@@ -378,16 +402,20 @@ function getTooltipBoxX(x, boxW = 260) {
       </div>
     </div>
 
-    <div class="svg-box">
+    <div v-if="!points || points.length < 2" class="chart-empty-hint">
+      在地圖上依序點擊至少 2 個點位，這裡就會即時繪製海拔落差剖面圖。
+    </div>
+
+    <div v-else class="svg-box">
       <svg :viewBox="`0 0 ${width} ${height}`" class="elevation-svg">
         <defs>
-          <linearGradient id="eleGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#0284c7" stop-opacity="0.28" />
-            <stop offset="100%" stop-color="#0284c7" stop-opacity="0.02" />
+          <linearGradient :id="gradId" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" :stop-color="strokeColor" stop-opacity="0.28" />
+            <stop offset="100%" :stop-color="strokeColor" stop-opacity="0.02" />
           </linearGradient>
 
           <!-- 裁切遮罩：確保放大後的曲線與標記不會超出左右座標軸邊界 -->
-          <clipPath id="chart-plot-clip">
+          <clipPath :id="clipId">
             <rect
               :x="pad.left"
               :y="0"
@@ -439,13 +467,13 @@ function getTooltipBoxX(x, boxW = 260) {
         </g>
 
         <!-- 受裁切遮罩保護的主圖層（放大時不溢出邊框） -->
-        <g clip-path="url(#chart-plot-clip)">
+        <g :clip-path="`url(#${clipId})`">
           <!-- 海拔面積填滿與主折線 -->
-          <polygon :points="areaPolygonPoints" fill="url(#eleGradient)" />
+          <polygon :points="areaPolygonPoints" :fill="`url(#${gradId})`" />
           <polyline
             :points="polylinePoints"
             fill="none"
-            stroke="#0284c7"
+            :stroke="strokeColor"
             stroke-width="2.5"
             stroke-linejoin="round"
           />
@@ -543,7 +571,7 @@ function getTooltipBoxX(x, boxW = 260) {
               :cx="activeHoverPoint.x"
               :cy="activeHoverPoint.y"
               r="5.5"
-              fill="#0284c7"
+              :fill="strokeColor"
               stroke="#ffffff"
               stroke-width="2"
             />
@@ -645,10 +673,64 @@ function getTooltipBoxX(x, boxW = 260) {
   margin-bottom: 12px;
 }
 
+.chart-title-block {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.chart-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .chart-title {
   font-size: 1.05rem;
   font-weight: 700;
   color: #0f172a;
+  margin: 0;
+}
+
+.chart-track-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  background-color: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 0.8rem;
+  color: #0f172a;
+  max-width: 100%;
+}
+
+.chart-track-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.chart-track-name {
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.chart-track-stats {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.chart-empty-hint {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 0.88rem;
+  color: #64748b;
+  background-color: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
 }
 
 .chart-sub {

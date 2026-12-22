@@ -1,8 +1,43 @@
 {
   "name": "canyon-crest",
-  "compatibility_date": "2026-12-17",
+  "main": "backend/entry.py",
+  "compatibility_date": "2026-12-18",
+  "compatibility_flags": ["python_workers", "disable_python_external_sdk"],
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "canyon-crest-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "canyon-crest-media",
+    },
+  ],
+  "env": {
+    "production": {
+      "name": "canyon-crest",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "canyon-crest-db",
+          "database_id": "181234d8-e9c6-414b-8819-e1fc22cab51e",
+        },
+      ],
+      "r2_buckets": [
+        {
+          "binding": "MEDIA",
+          "bucket_name": "canyon-crest-media",
+        },
+      ],
+    },
+  },
 }

@@ -1,53 +1,43 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from "vue";
-import { RouterLink, RouterView, useRoute } from "vue-router";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
+import { RouterLink, RouterView, useRouter, useRoute } from "vue-router";
+import { useAuth } from "./composables/useAuth";
+import { APP_MODULES } from "./constants/modules";
 
-// 取得目前的路由資訊，用來判斷左側選單哪一項要亮底色
+const router = useRouter();
 const route = useRoute();
+const {
+  user,
+  isLoggedIn,
+  isAdmin,
+  isGuest,
+  authReady,
+  isModuleVisibleToUser,
+  isModuleHiddenForPublic,
+  fetchMe,
+  logout
+} = useAuth();
 
-// 電腦版：控制左側選單折疊（240px <-> 68px）
 const isCollapsed = ref(false);
-
-// 手機版：控制抽屜選單開關（預設完全隱藏）
 const isMobile = ref(false);
 const isMobileMenuOpen = ref(false);
+const isUserMenuOpen = ref(false);
+const userMenuRef = ref(null);
 
-// 未來只要在這個陣列新增項目，就能不斷擴充左側選單功能
-const menuItems = [
-  {
-    id: "home",
-    label: "首頁",
-    icon: "🏠",
-    to: "/",
-    ready: true
-  },
-  {
-    id: "gpx",
-    label: "GPX 軌跡工作台",
-    icon: "🗺️",
-    to: "/gpx",
-    ready: true
-  },
-  {
-    id: "topo",
-    label: "TOPO 剖面圖",
-    icon: "📐",
-    to: "/topo",
-    ready: true
-  },
-  {
-    id: "sunriver",
-    label: "百岳上河行程規劃",
-    icon: "⛰️",
-    to: "/sunriver",
-    ready: true
-  }
-];
+const userInitial = computed(() => {
+  if (user.value?.id === "guest") return "遊";
+  const name = (user.value?.display_name || user.value?.username || "?").trim();
+  return name ? name.slice(0, 1).toUpperCase() : "?";
+});
 
-/**
- * 判斷左側選單項目是否為目前正在瀏覽的頁面
- * 只有已啟用（ready）且目前網址與該項目的 to 完全一致時，才回傳 true 套用亮底樣式
- */
+const visibleMenuItems = computed(() =>
+  APP_MODULES.filter((item) => isModuleVisibleToUser(item.id)).map((item) => ({
+    ...item,
+    ready: true,
+    isHiddenForPublic: isAdmin.value && isModuleHiddenForPublic(item.id)
+  }))
+);
+
 function isMenuItemActive(item) {
   return item.ready && route.path === item.to;
 }
@@ -78,13 +68,64 @@ function handleMenuClick(item, event) {
   }
 }
 
+function goToLogin() {
+  if (route.path === "/login") return;
+  router.push({ path: "/login", query: { redirect: route.fullPath } });
+}
+
+function toggleUserMenu() {
+  isUserMenuOpen.value = !isUserMenuOpen.value;
+}
+
+function closeUserMenu() {
+  isUserMenuOpen.value = false;
+}
+
+function goToProfile() {
+  closeUserMenu();
+  isMobileMenuOpen.value = false;
+  router.push("/profile");
+}
+
+function handleDocumentClick(event) {
+  if (!isUserMenuOpen.value) return;
+  if (userMenuRef.value && !userMenuRef.value.contains(event.target)) {
+    isUserMenuOpen.value = false;
+  }
+}
+
+function handleDocumentKeydown(event) {
+  if (event.key === "Escape" && isUserMenuOpen.value) {
+    isUserMenuOpen.value = false;
+  }
+}
+
+async function handleLogout() {
+  closeUserMenu();
+  await logout();
+  isMobileMenuOpen.value = false;
+  router.push("/login");
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    closeUserMenu();
+  }
+);
+
 onMounted(() => {
+  fetchMe();
   checkViewport();
   window.addEventListener("resize", checkViewport);
+  document.addEventListener("click", handleDocumentClick);
+  document.addEventListener("keydown", handleDocumentKeydown);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", checkViewport);
+  document.removeEventListener("click", handleDocumentClick);
+  document.removeEventListener("keydown", handleDocumentKeydown);
 });
 </script>
 
@@ -94,6 +135,7 @@ onBeforeUnmount(() => {
     <header class="topbar">
       <div class="topbar-left">
         <button
+          v-if="isLoggedIn"
           class="toggle-btn"
           :title="
             isMobile
@@ -108,14 +150,116 @@ onBeforeUnmount(() => {
         >
           {{ isMobile && isMobileMenuOpen ? "✕" : "☰" }}
         </button>
-        <span class="brand-title">CanyonCrest</span>
+        <RouterLink
+          to="/"
+          class="brand-title"
+          title="回到首頁"
+          @click="isMobileMenuOpen = false"
+        >
+          CanyonCrest
+        </RouterLink>
         <span class="brand-sub">登山・溯溪・溪降 GPX 工具站</span>
+      </div>
+
+      <!-- 右側：管理者後台按鈕 + 個人下拉選單 -->
+      <div v-if="authReady" class="topbar-right">
+        <template v-if="isLoggedIn">
+          <RouterLink
+            v-if="isAdmin"
+            to="/admin"
+            :class="['admin-nav-btn', { active: route.path === '/admin' }]"
+          >
+            <span>🛡️</span>
+            <span class="admin-nav-text">管理者後台</span>
+          </RouterLink>
+
+          <span
+            v-if="isGuest"
+            class="guest-mode-pill"
+            title="僅供查閱與產出檔案，無法異動雲端資料"
+          >
+            {{ user.id === "guest" ? "遊客模式" : "遊客權限（唯讀）" }}
+          </span>
+
+          <div ref="userMenuRef" class="user-menu-wrap">
+            <button
+              type="button"
+              :class="['user-menu-trigger', { open: isUserMenuOpen }]"
+              :title="isGuest ? '遊客模式（唯讀）' : `${user.display_name}（${user.username}）`"
+              aria-haspopup="menu"
+              :aria-expanded="isUserMenuOpen"
+              @click="toggleUserMenu"
+            >
+              <img
+                v-if="user.avatar_url"
+                :src="user.avatar_url"
+                :alt="user.display_name"
+                class="user-avatar-img"
+              />
+              <span v-else class="user-avatar-fallback">{{ userInitial }}</span>
+              <span class="user-display-name">{{ user.display_name }}</span>
+              <span class="user-caret" aria-hidden="true">▾</span>
+            </button>
+
+            <div v-if="isUserMenuOpen" class="user-dropdown" role="menu">
+              <div class="user-dropdown-head">
+                <img
+                  v-if="user.avatar_url"
+                  :src="user.avatar_url"
+                  :alt="user.display_name"
+                  class="dropdown-avatar-img"
+                />
+                <span v-else class="dropdown-avatar-fallback">{{ userInitial }}</span>
+                <div class="dropdown-user-meta">
+                  <div class="dropdown-user-name">{{ user.display_name }}</div>
+                  <div class="dropdown-user-account">
+                    {{
+                      user.id === "guest"
+                        ? "唯讀瀏覽・不可異動雲端"
+                        : isGuest
+                          ? `@${user.username}（唯讀權限）`
+                          : `@${user.username}`
+                    }}
+                  </div>
+                </div>
+              </div>
+
+              <div class="dropdown-divider"></div>
+
+              <button
+                v-if="!isGuest"
+                type="button"
+                class="dropdown-item"
+                role="menuitem"
+                @click="goToProfile"
+              >
+                編輯個人資訊
+              </button>
+
+              <button
+                type="button"
+                class="dropdown-item dropdown-item-danger"
+                role="menuitem"
+                @click="handleLogout"
+              >
+                {{ user.id === "guest" ? "切換會員登入" : "登出" }}
+              </button>
+            </div>
+          </div>
+        </template>
+        <button
+          v-else-if="route.path !== '/login'"
+          type="button"
+          class="auth-btn auth-btn-primary"
+          @click="goToLogin"
+        >
+          登入
+        </button>
       </div>
     </header>
 
     <!-- 下方主體：左側選單 + 右側動態頁面區 -->
     <div class="workspace-body">
-      <!-- 手機版展開抽屜時的背景遮罩 -->
       <div
         v-if="isMobile && isMobileMenuOpen"
         class="sidebar-backdrop"
@@ -123,6 +267,7 @@ onBeforeUnmount(() => {
       ></div>
 
       <aside
+        v-if="isLoggedIn"
         :class="[
           'sidebar',
           {
@@ -133,19 +278,30 @@ onBeforeUnmount(() => {
       >
         <nav class="menu-list">
           <RouterLink
-            v-for="item in menuItems"
+            v-for="item in visibleMenuItems"
             :key="item.id"
             :to="item.to"
-            :title="item.label"
+            :title="item.isHiddenForPublic ? `${item.label}（目前僅管理者可見）` : item.label"
             :class="[
               'menu-item',
-              { active: isMenuItemActive(item), disabled: !item.ready }
+              {
+                active: isMenuItemActive(item),
+                disabled: !item.ready,
+                'menu-item-hidden': item.isHiddenForPublic
+              }
             ]"
             @click="handleMenuClick(item, $event)"
           >
             <span class="menu-icon">{{ item.icon }}</span>
             <span v-show="isMobile || !isCollapsed" class="menu-text">
               {{ item.label }}
+            </span>
+            <span
+              v-if="item.isHiddenForPublic"
+              v-show="isMobile || !isCollapsed"
+              class="menu-hidden-tag"
+            >
+              隱藏
             </span>
           </RouterLink>
         </nav>
@@ -174,6 +330,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   flex-shrink: 0;
   position: relative;
   z-index: 1300;
@@ -184,6 +341,252 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   min-width: 0;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.admin-nav-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background-color: #0f172a;
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background-color 0.15s;
+}
+
+.admin-nav-btn:hover {
+  background-color: #1e293b;
+}
+
+.admin-nav-btn.active {
+  background-color: #0284c7;
+}
+
+.guest-mode-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: #fef3c7;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.user-menu-wrap {
+  position: relative;
+}
+
+.user-menu-trigger {
+  height: 36px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  color: #0f172a;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.user-menu-trigger:hover,
+.user-menu-trigger.open {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.user-avatar-img,
+.user-avatar-fallback {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.user-avatar-img {
+  object-fit: cover;
+  display: block;
+  background-color: #e2e8f0;
+}
+
+.user-avatar-fallback {
+  background-color: #0284c7;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.user-display-name {
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-caret {
+  font-size: 0.72rem;
+  color: #64748b;
+  transition: transform 0.15s;
+}
+
+.user-menu-trigger.open .user-caret {
+  transform: rotate(180deg);
+}
+
+.user-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 224px;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+  padding: 6px;
+  z-index: 1500;
+}
+
+.user-dropdown-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.dropdown-avatar-img,
+.dropdown-avatar-fallback {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.dropdown-avatar-img {
+  object-fit: cover;
+  display: block;
+  background-color: #e2e8f0;
+}
+
+.dropdown-avatar-fallback {
+  background-color: #0284c7;
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dropdown-user-meta {
+  min-width: 0;
+}
+
+.dropdown-user-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dropdown-user-account {
+  font-size: 0.76rem;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dropdown-divider {
+  height: 1px;
+  background-color: #f1f5f9;
+  margin: 4px 0;
+}
+
+.dropdown-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 9px 10px;
+  border-radius: 8px;
+  color: #1e293b;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.dropdown-item:hover {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+.dropdown-item-danger {
+  color: #be123c;
+}
+
+.dropdown-item-danger:hover {
+  background-color: #fff1f2;
+  color: #9f1239;
+}
+
+.auth-btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.auth-btn-primary {
+  background-color: #0284c7;
+  color: #ffffff;
+  border: 1px solid #0284c7;
+}
+
+.auth-btn-primary:hover {
+  background-color: #0369a1;
+  border-color: #0369a1;
+}
+
+.auth-btn-outline {
+  background-color: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.auth-btn-outline:hover {
+  background-color: #f1f5f9;
+  color: #0f172a;
 }
 
 .toggle-btn {
@@ -211,6 +614,12 @@ onBeforeUnmount(() => {
   color: #0284c7;
   letter-spacing: 0.3px;
   white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.brand-title:hover {
+  color: #0369a1;
 }
 
 .brand-sub {
@@ -228,7 +637,6 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
-/* 可折疊左側欄（電腦版） */
 .sidebar {
   width: 240px;
   background-color: #ffffff;
@@ -255,14 +663,6 @@ onBeforeUnmount(() => {
   left: 0;
   background-color: rgba(15, 23, 42, 0.4);
   z-index: 1200;
-}
-
-.sidebar-section-label {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #94a3b8;
-  padding: 0 10px 8px;
-  letter-spacing: 0.5px;
 }
 
 .menu-list {
@@ -292,6 +692,27 @@ onBeforeUnmount(() => {
   padding: 10px;
 }
 
+.menu-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-item-hidden {
+  border: 1px dashed #cbd5e1;
+}
+
+.menu-hidden-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: #fef3c7;
+  color: #92400e;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
 .menu-item:not(.disabled):not(.active):hover {
   background-color: #f1f5f9;
   color: #0f172a;
@@ -313,14 +734,13 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-/* 右側內容區可獨立捲動 */
 .content-area {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
-/* 手機版：左側欄改為完全隱藏的覆蓋抽屜，不佔用主畫面寬度 */
 @media (max-width: 768px) {
   .topbar {
     height: 50px;
@@ -332,7 +752,37 @@ onBeforeUnmount(() => {
   }
 
   .brand-sub {
-    font-size: 0.75rem;
+    display: none;
+  }
+
+  .admin-nav-btn {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 0.8rem;
+  }
+
+  .user-menu-trigger {
+    height: 32px;
+    padding: 2px 8px 2px 3px;
+    font-size: 0.8rem;
+    gap: 5px;
+  }
+
+  .user-avatar-img,
+  .user-avatar-fallback {
+    width: 24px;
+    height: 24px;
+    font-size: 0.72rem;
+  }
+
+  .user-display-name {
+    max-width: 78px;
+  }
+
+  .auth-btn {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 0.82rem;
   }
 
   .sidebar-backdrop {
@@ -355,8 +805,8 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 420px) {
-  .brand-sub {
+@media (max-width: 480px) {
+  .admin-nav-text {
     display: none;
   }
 }

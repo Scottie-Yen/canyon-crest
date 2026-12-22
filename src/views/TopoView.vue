@@ -1,15 +1,32 @@
 <template>
   <div class="topo-page">
-    <!-- 頂部標題列（JSON 讀取／儲存已移至右側固定浮動功能列） -->
+    <!-- 頂部標題列 -->
     <header class="topo-header">
-      <h1 class="page-title">溪降 TOPO 剖面圖產生器</h1>
+      <div class="topo-header-top">
+        <h1 class="page-title">溪降 TOPO 剖面圖產生器</h1>
+        <FeatureHelpModal guide-key="topo" />
+        <span v-if="currentCloudRecord" class="cloud-active-badge">
+          ☁️ 雲端紀錄・{{ currentCloudRecord.author_name }}（{{ currentCloudRecord.updated_at }}）
+        </span>
+        <button
+          v-if="currentCloudRecord"
+          type="button"
+          class="btn-header-new"
+          @click="startNewTopo"
+        >
+          ＋ 開新 TOPO
+        </button>
+      </div>
       <p class="page-subtitle">
-        自由堆疊「路段」與「瀑布」節點，並可隨時隱藏或調整順序，下方即時產出分頁
-        TOPO 圖紙
+        自由堆疊「路段」與「瀑布」節點，並可隨時隱藏或調整順序，下方即時產出分頁 TOPO 圖紙
       </p>
     </header>
 
-    <!-- 1. 路線標頭與自動繩長計算 -->
+    <div v-if="errorMessage" class="error-banner">
+      {{ errorMessage }}
+    </div>
+
+    <!-- 1. 路線標頭 -->
     <section class="panel-card">
       <div class="route-meta-grid">
         <label class="field-item">
@@ -32,55 +49,29 @@
           />
         </label>
       </div>
-
-      <!-- 精簡核心統計列 -->
-      <div class="summary-bar">
-        <div class="stat-chips">
-          <div class="stat-chip">
-            <span class="stat-label">顯示中瀑布數</span>
-            <strong class="stat-value">{{ stats.waterfallCount }} 座</strong>
-          </div>
-          <div class="stat-chip">
-            <span class="stat-label">最長單段垂降</span>
-            <strong class="stat-value">{{ stats.maxDrop }} m</strong>
-          </div>
-          <div class="stat-chip highlight">
-            <span class="stat-label">建議總繩長（最高瀑 × 3）</span>
-            <strong class="stat-value">{{ stats.suggestedRope }} m</strong>
-          </div>
-        </div>
-      </div>
     </section>
 
-    <!-- 2. 路線樹狀結構編輯區（新增路段／瀑布移至最上方） -->
-    <section class="panel-card">
+    <!-- 2. 路線結構編輯區 -->
+    <section class="panel-card editor-panel">
       <div class="tree-toolbar">
         <div class="tree-toolbar-left">
-          <h2 class="section-title">路線樹狀結構編輯</h2>
+          <h2 class="section-title">路線結構編輯</h2>
           <div class="add-buttons">
-            <button
-              type="button"
-              class="btn-add-segment"
-              @click="addSegmentNode"
-            >
-              ＋ 新增路段
+            <button type="button" class="btn-add-segment" @click="addSegmentNode">
+              ＋ <span class="btn-prefix-desktop">新增</span>路段
             </button>
-            <button
-              type="button"
-              class="btn-add-waterfall"
-              @click="addWaterfallNode"
-            >
-              ＋ 新增瀑布
+            <button type="button" class="btn-add-waterfall" @click="addWaterfallNode">
+              ＋ <span class="btn-prefix-desktop">新增</span>瀑布
             </button>
           </div>
         </div>
 
         <div class="tree-toolbar-actions">
           <button type="button" class="btn-mini" @click="setAllExpanded(true)">
-            全部展開
+            <span class="btn-prefix-desktop">全部</span>展開
           </button>
           <button type="button" class="btn-mini" @click="setAllExpanded(false)">
-            全部收合
+            <span class="btn-prefix-desktop">全部</span>收合
           </button>
         </div>
       </div>
@@ -90,49 +81,34 @@
         <div
           v-for="(item, idx) in items"
           :key="item.id"
+          :data-node-id="item.id"
           :class="[
             'route-node',
             item.type === 'waterfall' ? 'is-waterfall' : 'is-segment',
-            { 'is-hidden': item.hidden }
+            { 'is-hidden': item.hidden },
           ]"
         >
           <!-- 節點標題列 -->
-          <div
-            class="node-header clickable"
-            @click="item.expanded = !item.expanded"
-          >
+          <div class="node-header clickable" @click="item.expanded = !item.expanded">
             <div class="node-title-group">
-              <span
-                :class="
-                  item.type === 'waterfall'
-                    ? 'badge-waterfall'
-                    : 'badge-segment'
-                "
-              >
+              <span :class="item.type === 'waterfall' ? 'badge-waterfall' : 'badge-segment'">
                 {{
-                  item.type === "waterfall"
-                    ? item.hidden
-                      ? "瀑布"
-                      : `瀑布 W${waterfallNumberMap[item.id]}`
-                    : "路段"
+                  item.type === 'waterfall'
+                    ? getWaterfallBadgeLabel(item)
+                    : item.slope === 'ascent'
+                      ? '爬升路段'
+                      : '路段'
                 }}
               </span>
 
-              <strong
-                v-if="item.type === 'waterfall'"
-                class="wf-height-preview"
-              >
+              <strong v-if="item.type === 'waterfall'" class="wf-height-preview">
                 {{ item.height || 0 }} m
               </strong>
 
               <span v-if="item.hidden" class="badge-hidden">已暫時隱藏</span>
 
               <span class="node-summary">
-                {{
-                  item.type === "waterfall"
-                    ? summarizeWaterfall(item)
-                    : summarizeSegment(item)
-                }}
+                {{ item.type === 'waterfall' ? summarizeWaterfall(item) : summarizeSegment(item) }}
               </span>
             </div>
 
@@ -142,9 +118,44 @@
                 type="button"
                 :class="['btn-hide-toggle', { active: item.hidden }]"
                 :title="item.hidden ? '恢復顯示於 TOPO 圖' : '暫時隱藏此節點'"
+                :aria-label="item.hidden ? '恢復顯示於 TOPO 圖' : '暫時隱藏此節點'"
                 @click="toggleItemHidden(item)"
               >
-                {{ item.hidden ? "顯示" : "隱藏" }}
+                <svg
+                  v-if="item.hidden"
+                  class="hide-toggle-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"
+                  />
+                  <path
+                    d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"
+                  />
+                  <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                  <line x1="1" y1="1" x2="23" y2="23" />
+                </svg>
+                <svg
+                  v-else
+                  class="hide-toggle-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <span class="hide-toggle-label">{{ item.hidden ? '顯示' : '隱藏' }}</span>
               </button>
               <button
                 type="button"
@@ -173,26 +184,18 @@
               >
                 ✕
               </button>
-              <span
-                class="collapse-arrow"
-                @click="item.expanded = !item.expanded"
-              >
-                {{ item.expanded ? "▲" : "▼" }}
+              <span class="collapse-arrow" @click="item.expanded = !item.expanded">
+                {{ item.expanded ? '▲' : '▼' }}
               </span>
             </div>
           </div>
 
           <!-- ===== A. 路段編輯內容 ===== -->
-          <div
-            v-if="item.expanded && item.type === 'segment'"
-            class="node-body"
-          >
+          <div v-if="item.expanded && item.type === 'segment'" class="node-body">
             <!-- 路段長度滑桿：1~5 級，最少仍保留基本寬度 -->
             <div class="length-slider-row">
               <span class="field-label">
-                圖面寬度：<strong>{{
-                  getLengthLabel(item.lengthLevel)
-                }}</strong>
+                圖面寬度：<strong>{{ getLengthLabel(item.lengthLevel) }}</strong>
               </span>
               <input
                 v-model.number="item.lengthLevel"
@@ -204,19 +207,46 @@
               />
             </div>
 
+            <!-- 先選下降或爬升，再依坡度呈現對應欄位與路況 -->
+            <div class="inline-fields">
+              <label class="field-item">
+                <span class="field-label">坡度方向</span>
+                <select v-model="item.slope" class="select-input" @change="handleSlopeChange(item)">
+                  <option value="flat">下降（平緩／緩下）</option>
+                  <option value="ascent">爬升（上切／爬升）</option>
+                </select>
+              </label>
+
+              <label v-if="item.slope === 'ascent'" class="field-item">
+                <span class="field-label">爬升高度 (m)</span>
+                <input
+                  v-model.number="item.ascentHeight"
+                  type="number"
+                  min="1"
+                  max="1000"
+                  class="text-input small-num"
+                  placeholder="例如 50"
+                />
+              </label>
+
+              <label v-if="item.slope !== 'ascent'" class="field-item">
+                <span class="field-label">水深</span>
+                <select v-model="item.waterDepth" class="select-input">
+                  <option v-for="w in WATER_DEPTH_OPTIONS" :key="w.value" :value="w.value">
+                    {{ w.label }}
+                  </option>
+                </select>
+              </label>
+            </div>
+
             <div class="field-block">
-              <span class="field-label"
-                >路況選擇（可複選，圖面自動以圖示呈現）</span
-              >
+              <span class="field-label">路況選擇（可複選，圖面自動以圖示呈現）</span>
               <div class="chip-group">
                 <button
-                  v-for="opt in TERRAIN_OPTIONS"
+                  v-for="opt in getTerrainOptions(item)"
                   :key="item.id + '-t-' + opt"
                   type="button"
-                  :class="[
-                    'toggle-chip',
-                    { active: item.terrains.includes(opt) }
-                  ]"
+                  :class="['toggle-chip', { active: item.terrains.includes(opt) }]"
                   @click="toggleArrayItem(item.terrains, opt)"
                 >
                   {{ opt }}
@@ -224,20 +254,14 @@
               </div>
             </div>
 
-            <div class="inline-fields">
-              <label class="field-item">
-                <span class="field-label">水深</span>
-                <select v-model="item.waterDepth" class="select-input">
-                  <option
-                    v-for="w in WATER_DEPTH_OPTIONS"
-                    :key="w.value"
-                    :value="w.value"
-                  >
-                    {{ w.label }}
-                  </option>
-                </select>
-              </label>
-
+            <div
+              v-if="
+                item.terrains.includes('跳水') ||
+                item.terrains.includes('高繞／撤退點') ||
+                item.terrains.includes('營地')
+              "
+              class="inline-fields"
+            >
               <label v-if="item.terrains.includes('跳水')" class="field-item">
                 <span class="field-label">跳水高度 (m)</span>
                 <input
@@ -249,31 +273,35 @@
                 />
               </label>
 
-              <label
-                v-if="item.terrains.includes('高繞／撤退點')"
-                class="field-item"
-              >
+              <label v-if="item.terrains.includes('高繞／撤退點')" class="field-item">
                 <span class="field-label">撤退岸別</span>
                 <select v-model="item.escapeSide" class="select-input">
                   <option value="左岸">左岸</option>
                   <option value="右岸">右岸</option>
                 </select>
               </label>
+
+              <label v-if="item.terrains.includes('營地')" class="field-item">
+                <span class="field-label">營地可搭帳篷數（頂）</span>
+                <input
+                  v-model="item.campTents"
+                  type="number"
+                  min="1"
+                  class="text-input small-num"
+                  placeholder="例如 4"
+                />
+              </label>
             </div>
 
-            <div class="field-block">
-              <span class="field-label danger-label"
-                >危險地形標示（可複選）</span
-              >
+            <!-- 爬升路段不顯示危險水域／危險地形選項 -->
+            <div v-if="item.slope !== 'ascent'" class="field-block">
+              <span class="field-label danger-label">危險水域／地形標示（可複選）</span>
               <div class="chip-group">
                 <button
                   v-for="hz in HAZARD_OPTIONS"
                   :key="item.id + '-h-' + hz"
                   type="button"
-                  :class="[
-                    'toggle-chip danger',
-                    { active: item.hazards.includes(hz) }
-                  ]"
+                  :class="['toggle-chip danger', { active: item.hazards.includes(hz) }]"
                   @click="toggleArrayItem(item.hazards, hz)"
                 >
                   ⚠ {{ hz }}
@@ -290,13 +318,30 @@
                 placeholder="例如：巨石偏滑、右岸有獵徑可撤退"
               />
             </label>
+
+            <div class="node-insert-bar">
+              <span class="insert-hint">在此節點下方插入</span>
+              <div class="insert-actions">
+                <button
+                  type="button"
+                  class="btn-insert-segment"
+                  @click="insertSegmentAfter(idx)"
+                >
+                  ＋ 路段
+                </button>
+                <button
+                  type="button"
+                  class="btn-insert-waterfall"
+                  @click="insertWaterfallAfter(idx)"
+                >
+                  ＋ 瀑布
+                </button>
+              </div>
+            </div>
           </div>
 
           <!-- ===== B. 瀑布編輯內容 ===== -->
-          <div
-            v-if="item.expanded && item.type === 'waterfall'"
-            class="node-body"
-          >
+          <div v-if="item.expanded && item.type === 'waterfall'" class="node-body">
             <div class="inline-fields">
               <label class="field-item">
                 <span class="field-label">瀑布高度 (m)</span>
@@ -311,121 +356,170 @@
 
               <label class="field-item">
                 <span class="field-label">瀑布型態</span>
-                <select v-model="item.shape" class="select-input">
+                <select
+                  v-model="item.shape"
+                  class="select-input"
+                  @change="handleWaterfallShapeChange(item)"
+                >
                   <option value="vertical">垂直壁</option>
-                  <option value="vertical">些許植被</option>
+                  <option value="vegetated-rock">植被岩壁</option>
+                  <option value="vegetated-slope">土坡植被</option>
                   <option value="overhang">懸空瀑</option>
                   <option value="sloped">斜瀑</option>
+                  <option value="s-curve">S瀑</option>
                   <option value="stepped">多段階梯</option>
+                  <option value="bypass">高繞</option>
                 </select>
               </label>
 
-              <label class="field-item">
-                <span class="field-label">固定點類型</span>
-                <select
-                  v-model="item.anchorCategory"
-                  class="select-input"
-                  @change="handleAnchorCategoryChange(item)"
-                >
-                  <option value="artificial">人工固定點</option>
-                  <option value="natural">天然固定點</option>
-                  <option value="none">無</option>
-                </select>
-              </label>
-
-              <label v-if="item.anchorCategory !== 'none'" class="field-item">
-                <span class="field-label">固定點岸別（面朝下游）</span>
-                <select v-model="item.anchorSide" class="select-input">
+              <!-- 高繞型態：只需要選擇左岸或右岸 -->
+              <label v-if="item.shape === 'bypass'" class="field-item">
+                <span class="field-label">高繞岸別（面朝下游）</span>
+                <select v-model="item.bypassSide" class="select-input">
                   <option value="左岸">左岸</option>
                   <option value="右岸">右岸</option>
-                  <option value="中間">中間</option>
                 </select>
               </label>
 
-              <!-- 動態欄位：人工顯示單點／雙點，天然顯示繞樹／繩環，無則隱藏 -->
-              <label v-if="item.anchorCategory !== 'none'" class="field-item">
-                <span class="field-label">
-                  {{
-                    item.anchorCategory === "natural" ? "架設方式" : "點位數量"
-                  }}
-                </span>
-                <select v-model="item.anchorDetail" class="select-input">
-                  <option
-                    v-for="opt in getAnchorDetailOptions(item.anchorCategory)"
-                    :key="opt"
-                    :value="opt"
-                  >
-                    {{ opt }}
-                  </option>
-                </select>
-              </label>
-            </div>
-
-            <div class="field-block">
-              <span class="field-label">架站／垂降技術標註（可複選）</span>
-              <div class="chip-group">
-                <button
-                  v-for="tag in TECH_TAG_OPTIONS"
-                  :key="item.id + '-tech-' + tag"
-                  type="button"
-                  :class="[
-                    'toggle-chip purple',
-                    { active: item.techTags.includes(tag) }
-                  ]"
-                  @click="toggleArrayItem(item.techTags, tag)"
-                >
-                  {{ tag }}
-                </button>
-              </div>
-            </div>
-
-            <div class="base-status-box">
-              <div class="inline-fields">
+              <template v-else>
                 <label class="field-item">
-                  <span class="field-label">瀑底水深</span>
-                  <select v-model="item.baseWaterDepth" class="select-input">
-                    <option
-                      v-for="w in WATER_DEPTH_OPTIONS"
-                      :key="w.value"
-                      :value="w.value"
-                    >
-                      {{ w.label }}
-                    </option>
+                  <span class="field-label">固定點類型</span>
+                  <select
+                    v-model="item.anchorCategory"
+                    class="select-input"
+                    @change="handleAnchorCategoryChange(item)"
+                  >
+                    <option value="artificial">人工固定點</option>
+                    <option value="natural">天然固定點</option>
+                    <option value="none">無</option>
                   </select>
                 </label>
 
-                <label class="field-item field-wide">
-                  <span class="field-label">瀑布備註</span>
-                  <input
-                    v-model="item.note"
-                    type="text"
-                    class="text-input"
-                    placeholder="例如：中段有銳利岩角需加護繩套"
-                  />
+                <label v-if="item.anchorCategory !== 'none'" class="field-item">
+                  <span class="field-label">固定點岸別（面朝下游）</span>
+                  <select v-model="item.anchorSide" class="select-input">
+                    <option value="左岸">左岸</option>
+                    <option value="右岸">右岸</option>
+                    <option value="中間">中間</option>
+                  </select>
                 </label>
-              </div>
 
+                <!-- 動態欄位：人工顯示單點／雙點，天然顯示繞樹／繩環，無則隱藏 -->
+                <label v-if="item.anchorCategory !== 'none'" class="field-item">
+                  <span class="field-label">
+                    {{ item.anchorCategory === 'natural' ? '架設方式' : '點位數量' }}
+                  </span>
+                  <select v-model="item.anchorDetail" class="select-input">
+                    <option
+                      v-for="opt in getAnchorDetailOptions(item.anchorCategory)"
+                      :key="opt"
+                      :value="opt"
+                    >
+                      {{ opt }}
+                    </option>
+                  </select>
+                </label>
+              </template>
+            </div>
+
+            <template v-if="item.shape !== 'bypass'">
               <div class="field-block">
-                <span class="field-label danger-label">
-                  瀑底危險標示（可複選）
-                </span>
+                <span class="field-label">架站／垂降技術標註（可複選）</span>
                 <div class="chip-group">
                   <button
-                    v-for="hz in HAZARD_OPTIONS"
-                    :key="item.id + '-bhz-' + hz"
+                    v-for="tag in TECH_TAG_OPTIONS"
+                    :key="item.id + '-tech-' + tag"
                     type="button"
-                    :class="[
-                      'toggle-chip danger',
-                      { active: item.baseHazards.includes(hz) }
-                    ]"
-                    @click="toggleArrayItem(item.baseHazards, hz)"
+                    :class="['toggle-chip purple', { active: item.techTags.includes(tag) }]"
+                    @click="toggleArrayItem(item.techTags, tag)"
                   >
-                    ⚠ {{ hz }}
+                    {{ tag }}
                   </button>
                 </div>
               </div>
+
+              <div class="base-status-box">
+                <div class="inline-fields">
+                  <label class="field-item">
+                    <span class="field-label">瀑底水深</span>
+                    <select v-model="item.baseWaterDepth" class="select-input">
+                      <option v-for="w in WATER_DEPTH_OPTIONS" :key="w.value" :value="w.value">
+                        {{ w.label }}
+                      </option>
+                    </select>
+                  </label>
+
+                  <label class="field-item field-wide">
+                    <span class="field-label">瀑布備註</span>
+                    <input
+                      v-model="item.note"
+                      type="text"
+                      class="text-input"
+                      placeholder="例如：中段有銳利岩角需加護繩套"
+                    />
+                  </label>
+                </div>
+
+                <div class="field-block">
+                  <span class="field-label danger-label"> 瀑底危險標示（可複選） </span>
+                  <div class="chip-group">
+                    <button
+                      v-for="hz in HAZARD_OPTIONS"
+                      :key="item.id + '-bhz-' + hz"
+                      type="button"
+                      :class="['toggle-chip danger', { active: item.baseHazards.includes(hz) }]"
+                      @click="toggleArrayItem(item.baseHazards, hz)"
+                    >
+                      ⚠ {{ hz }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <label v-else class="field-item">
+              <span class="field-label">高繞備註（選填）</span>
+              <input
+                v-model="item.note"
+                type="text"
+                class="text-input"
+                placeholder="例如：左岸陡坡拉樹根繞下，約 10 分鐘"
+              />
+            </label>
+
+            <div class="node-insert-bar">
+              <span class="insert-hint">在此節點下方插入</span>
+              <div class="insert-actions">
+                <button
+                  type="button"
+                  class="btn-insert-segment"
+                  @click="insertSegmentAfter(idx)"
+                >
+                  ＋ 路段
+                </button>
+                <button
+                  type="button"
+                  class="btn-insert-waterfall"
+                  @click="insertWaterfallAfter(idx)"
+                >
+                  ＋ 瀑布
+                </button>
+              </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- 清單底部追加列：填完最後一筆即可直接接續新增，免回滾 -->
+      <div class="nodes-append-bar">
+        <span class="append-hint">接續新增於路線尾端</span>
+        <div class="append-actions">
+          <button type="button" class="btn-add-segment btn-append" @click="addSegmentNode">
+            ＋ 新增路段
+          </button>
+          <button type="button" class="btn-add-waterfall btn-append" @click="addWaterfallNode">
+            ＋ 新增瀑布
+          </button>
         </div>
       </div>
     </section>
@@ -435,7 +529,80 @@
 
     <!-- 4. 右側固定垂直置中功能列（手機版自動改為底部橫排） -->
     <aside class="floating-toolbar" aria-label="功能列">
-      <!-- 1. 讀取專案 .json -->
+      <!-- 0. 開啟全新空白 TOPO -->
+      <button type="button" class="toolbar-btn toolbar-new" @click="startNewTopo">
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="12" y1="18" x2="12" y2="12" />
+          <line x1="9" y1="15" x2="15" y2="15" />
+        </svg>
+        <span class="mobile-label">開新</span>
+        <span class="toolbar-tooltip">開啟新空白 TOPO</span>
+      </button>
+
+      <div class="toolbar-divider"></div>
+
+      <!-- 1. 雲端共享歷史紀錄 -->
+      <button type="button" class="toolbar-btn toolbar-history" @click="openHistoryDrawer">
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l4 2" />
+        </svg>
+        <span v-if="cloudRecords.length > 0" class="toolbar-badge">
+          {{ cloudRecords.length }}
+        </span>
+        <span class="mobile-label">紀錄</span>
+        <span class="toolbar-tooltip"> 共享 TOPO 紀錄（{{ cloudRecords.length }}） </span>
+      </button>
+
+      <!-- 2. 儲存／更新到雲端（遊客隱藏） -->
+      <button
+        v-if="!isGuest"
+        type="button"
+        class="toolbar-btn toolbar-cloud"
+        :disabled="isSavingCloud || isCloudLoading"
+        @click="openSaveCloudModal"
+      >
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+          <polyline points="12 13 12 17" />
+          <polyline points="9.5 15.5 12 13 14.5 15.5" />
+        </svg>
+        <span class="mobile-label">雲端</span>
+        <span class="toolbar-tooltip">
+          {{ currentCloudRecord?.can_edit ? '更新 / 另存雲端' : '上傳到雲端共享' }}
+        </span>
+      </button>
+
+      <div class="toolbar-divider"></div>
+
+      <!-- 3. 讀取本機專案 .json -->
       <label class="toolbar-btn toolbar-import">
         <svg
           class="toolbar-icon"
@@ -451,21 +618,12 @@
           <line x1="12" y1="3" x2="12" y2="15" />
         </svg>
         <span class="mobile-label">讀取</span>
-        <span class="toolbar-tooltip">讀取專案 .json</span>
-        <input
-          type="file"
-          accept=".json,application/json"
-          hidden
-          @change="handleImportJson"
-        />
+        <span class="toolbar-tooltip">讀取本機 .json</span>
+        <input type="file" accept=".json,application/json" hidden @change="handleImportJson" />
       </label>
 
-      <!-- 2. 儲存專案 .json -->
-      <button
-        type="button"
-        class="toolbar-btn toolbar-save"
-        @click="exportTopoJson"
-      >
+      <!-- 4. 儲存本機專案 .json -->
+      <button type="button" class="toolbar-btn toolbar-save" @click="exportTopoJson">
         <svg
           class="toolbar-icon"
           viewBox="0 0 24 24"
@@ -475,89 +633,490 @@
           stroke-linecap="round"
           stroke-linejoin="round"
         >
-          <path
-            d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"
-          />
+          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
           <polyline points="17 21 17 13 7 13 7 21" />
           <polyline points="7 3 7 8 15 8" />
         </svg>
-        <span class="mobile-label">儲存</span>
-        <span class="toolbar-tooltip">儲存專案 .json</span>
+        <span class="mobile-label">下載</span>
+        <span class="toolbar-tooltip">下載本機 .json</span>
       </button>
     </aside>
+
+    <!-- 底部浮動通知（Toast） -->
+    <Transition name="toast-slide">
+      <div v-if="toastMessage" class="bottom-toast" role="status" aria-live="polite">
+        <span class="toast-text">✅ {{ toastMessage }}</span>
+        <button type="button" class="toast-close" aria-label="關閉通知" @click="clearToast">
+          ✕
+        </button>
+      </div>
+    </Transition>
+
+    <!-- 側滑抽屜：雲端共享 TOPO 紀錄清單 -->
+    <div v-if="isHistoryOpen" class="drawer-backdrop" @mousedown.self="isHistoryOpen = false">
+      <div class="history-drawer">
+        <div class="drawer-header">
+          <div>
+            <h3>共享 TOPO 紀錄</h3>
+            <p class="drawer-sub">所有會員共享瀏覽與載入，原上傳者與管理者可修改或刪除</p>
+          </div>
+          <button type="button" class="btn-close" @click="isHistoryOpen = false">✕</button>
+        </div>
+
+        <div class="drawer-controls">
+          <input
+            v-model="historySearch"
+            type="text"
+            class="text-input"
+            placeholder="搜尋路線名稱、備註或上傳者..."
+          />
+          <div class="drawer-tabs">
+            <button
+              type="button"
+              :class="['drawer-tab', { active: historyFilter === 'all' }]"
+              @click="historyFilter = 'all'"
+            >
+              全部共享（{{ cloudRecords.length }}）
+            </button>
+            <button
+              v-if="!isGuest"
+              type="button"
+              :class="['drawer-tab', { active: historyFilter === 'mine' }]"
+              @click="historyFilter = 'mine'"
+            >
+              我上傳的
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-body">
+          <div v-if="isCloudLoading && cloudRecords.length === 0" class="history-empty">
+            讀取雲端 TOPO 紀錄中...
+          </div>
+          <div v-else-if="filteredCloudRecords.length === 0" class="history-empty">
+            找不到符合條件的 TOPO 紀錄
+          </div>
+
+          <div
+            v-for="rec in filteredCloudRecords"
+            :key="rec.id"
+            :class="['history-card', { active: currentCloudRecord?.id === rec.id }]"
+            @click="loadCloudRecord(rec.id)"
+          >
+            <div class="history-card-top">
+              <div class="history-title-wrap">
+                <strong class="history-card-title">{{ rec.title }}</strong>
+                <span v-if="currentCloudRecord?.id === rec.id" class="active-pill"> 檢視中 </span>
+              </div>
+              <span class="author-tag">👤 {{ rec.author_name }}</span>
+            </div>
+
+            <p v-if="rec.note" class="history-card-desc">
+              {{ rec.note }}
+            </p>
+
+            <div class="history-card-meta">
+              <span>💧 {{ rec.waterfall_count }} 座瀑布</span>
+              <span>⬇️ 最長 {{ rec.max_drop_m }} m</span>
+              <span>🪢 建議繩長 {{ rec.suggested_rope_m }} m</span>
+            </div>
+
+            <div class="history-card-footer">
+              <span class="history-time">{{ rec.updated_at || rec.created_at }}</span>
+              <div class="history-card-btns">
+                <button
+                  type="button"
+                  class="history-load-btn"
+                  @click.stop="loadCloudRecord(rec.id)"
+                >
+                  載入
+                </button>
+                <button
+                  v-if="rec.can_edit"
+                  type="button"
+                  class="history-del-btn"
+                  @click.stop="deleteCloudRecord(rec)"
+                >
+                  刪除
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 儲存至雲端彈窗 -->
+    <div
+      v-if="!isGuest && isSaveModalOpen"
+      class="modal-backdrop"
+      @mousedown.self="!isSavingCloud && (isSaveModalOpen = false)"
+    >
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>☁️ 儲存 TOPO 到雲端共享庫</h3>
+          <button
+            type="button"
+            class="btn-close"
+            :disabled="isSavingCloud"
+            @click="isSaveModalOpen = false"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="cloud-summary-box">
+          <span>💧 {{ stats.waterfallCount }} 座瀑布</span>
+          <span>⬇️ 最長 {{ stats.maxDrop }} m</span>
+          <span>🪢 建議繩長 {{ stats.suggestedRope }} m</span>
+          <span>📋 共 {{ items.length }} 個節點</span>
+        </div>
+
+        <div v-if="currentCloudRecord?.can_edit" class="form-group">
+          <label>儲存方式</label>
+          <div class="save-mode-group">
+            <label class="radio-option">
+              <input v-model="saveMode" type="radio" value="update" :disabled="isSavingCloud" />
+              <span>覆蓋更新「{{ currentCloudRecord.title }}」</span>
+            </label>
+            <label class="radio-option">
+              <input v-model="saveMode" type="radio" value="create" :disabled="isSavingCloud" />
+              <span>另存為一筆新紀錄</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>路線名稱 *</label>
+          <input
+            v-model="saveTitle"
+            type="text"
+            class="text-input"
+            maxlength="100"
+            :disabled="isSavingCloud"
+            placeholder="例如：高義瀑布群"
+          />
+        </div>
+
+        <div class="form-group">
+          <label>路線備註（交通／水位／撤退說明，選填）</label>
+          <textarea
+            v-model="saveNote"
+            rows="3"
+            maxlength="500"
+            class="textarea-input"
+            :disabled="isSavingCloud"
+            placeholder="例如：北橫台7線停車，豐水期注意瀑底迴流..."
+          ></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button
+            type="button"
+            class="btn-secondary"
+            :disabled="isSavingCloud"
+            @click="isSaveModalOpen = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn-primary"
+            :disabled="isSavingCloud"
+            @click="submitCloudSave"
+          >
+            {{
+              isSavingCloud
+                ? '儲存中...'
+                : saveMode === 'update' && currentCloudRecord?.can_edit
+                  ? '確認覆蓋更新'
+                  : '確認上傳共享'
+            }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed, reactive, ref } from "vue";
-import TopoCanvas from "../components/TopoCanvas.vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import TopoCanvas from '../components/TopoCanvas.vue'
+import FeatureHelpModal from '../components/FeatureHelpModal.vue'
+import { useAuth } from '../composables/useAuth'
+
+const { isGuest } = useAuth()
 
 // ===== 固定選項定義 =====
 const TERRAIN_OPTIONS = [
-  "平溪涉水",
-  "巨石區",
-  "徒手下攀",
-  "滑瀑",
-  "跳水",
-  "深潭游泳",
-  "狹窄峽谷",
-  "架繩橫渡",
-  "高繞／撤退點",
-  "支流匯入"
-];
+  '平溪涉水',
+  '巨石區',
+  '徒手下攀',
+  '滑瀑',
+  '跳水',
+  '深潭游泳',
+  '狹窄峽谷',
+  '架繩橫渡',
+  '高繞／撤退點',
+  '支流匯入',
+  '營地',
+]
+
+const ASCENT_TERRAIN_OPTIONS = ['山路', '邊坡', '上溯', '攀岩', '營地']
 
 const WATER_DEPTH_OPTIONS = [
-  { value: "dry", label: "乾溪／腳踝" },
-  { value: "knee", label: "及膝～及腰" },
-  { value: "swim", label: "深潭" }
-];
+  { value: 'dry', label: '乾溪／腳踝' },
+  { value: 'knee', label: '及膝～及腰' },
+  { value: 'swim', label: '深潭' },
+]
 
-const HAZARD_OPTIONS = [
-  "吸捲流",
-  "迴流",
-  "岩切",
-  "水洞",
-  "倒木卡點",
-  "落石區",
-  "強水壓"
-];
+const HAZARD_OPTIONS = ['吸捲流', '迴流', '岩切', '水洞', '倒木卡點', '落石區', '強水壓']
 
-const TECH_TAG_OPTIONS = [
-  "垂降",
-  "中繼站",
-  "確保線",
-  "偏離點",
-  "導引垂降",
-  "磨繩風險"
-];
+const TECH_TAG_OPTIONS = ['垂降', '橫移', '中繼站', '確保線', '偏離點', '導引垂降', '磨繩風險']
 
-const LENGTH_LABELS = ["", "極短", "短", "中", "長", "極長"];
+const LENGTH_LABELS = ['', '極短', '短', '中', '長', '極長']
 
-/**
- * 產生唯一節點識別碼，確保 Vue v-for 與拖移排序穩定
- */
-function generateNodeId(prefix) {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+// ===== 雲端共享紀錄與通知狀態 =====
+const errorMessage = ref('')
+const toastMessage = ref('')
+let toastTimer = null
+
+const cloudRecords = ref([])
+const isCloudLoading = ref(false)
+const isHistoryOpen = ref(false)
+const historySearch = ref('')
+const historyFilter = ref('all') // "all" | "mine"
+const currentCloudRecord = ref(null)
+
+const isSaveModalOpen = ref(false)
+const saveTitle = ref('')
+const saveNote = ref('')
+const saveMode = ref('create') // "create" | "update"
+const isSavingCloud = ref(false)
+
+function showToast(message, duration = 3500) {
+  toastMessage.value = message
+  if (toastTimer) {
+    clearTimeout(toastTimer)
+  }
+  toastTimer = setTimeout(() => {
+    toastMessage.value = ''
+    toastTimer = null
+  }, duration)
+}
+
+function clearToast() {
+  if (toastTimer) {
+    clearTimeout(toastTimer)
+    toastTimer = null
+  }
+  toastMessage.value = ''
+}
+
+async function parseJsonSafe(res) {
+  const text = await res.text()
+  if (!text) {
+    throw new Error(`伺服器無回應（HTTP ${res.status}）`)
+  }
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(`伺服器回傳格式錯誤（HTTP ${res.status}）`)
+  }
+}
+
+const filteredCloudRecords = computed(() => {
+  const kw = historySearch.value.trim().toLowerCase()
+  return cloudRecords.value.filter((rec) => {
+    if (historyFilter.value === 'mine' && !rec.is_mine) return false
+    if (!kw) return true
+    return (
+      (rec.title || '').toLowerCase().includes(kw) ||
+      (rec.note || '').toLowerCase().includes(kw) ||
+      (rec.author_name || '').toLowerCase().includes(kw)
+    )
+  })
+})
+
+async function fetchCloudRecords() {
+  isCloudLoading.value = true
+  try {
+    const res = await fetch('/api/topo/records', {
+      credentials: 'same-origin',
+    })
+    const data = await parseJsonSafe(res)
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || '無法載入雲端 TOPO 紀錄')
+    }
+    cloudRecords.value = data.records || []
+  } catch (err) {
+    errorMessage.value = err.message || '載入雲端 TOPO 紀錄失敗'
+  } finally {
+    isCloudLoading.value = false
+  }
+}
+
+function openHistoryDrawer() {
+  isHistoryOpen.value = true
+  fetchCloudRecords()
+}
+
+async function loadCloudRecord(recordId) {
+  errorMessage.value = ''
+  clearToast()
+  isCloudLoading.value = true
+
+  try {
+    const res = await fetch(`/api/topo/records/${encodeURIComponent(recordId)}`, {
+      credentials: 'same-origin',
+    })
+    const data = await parseJsonSafe(res)
+    if (!res.ok || !data.ok || !data.record) {
+      throw new Error(data.error || '載入雲端 TOPO 紀錄失敗')
+    }
+
+    const rec = data.record
+    routeInfo.name = rec.title || ''
+    routeInfo.note = rec.note || ''
+
+    if (Array.isArray(rec.items) && rec.items.length > 0) {
+      items.value = rec.items.map((node) =>
+        node.type === 'waterfall' ? normalizeWaterfall(node) : normalizeSegment(node),
+      )
+    }
+
+    currentCloudRecord.value = {
+      id: rec.id,
+      user_id: rec.user_id,
+      title: rec.title,
+      note: rec.note || '',
+      author_name: rec.author_name,
+      can_edit: Boolean(rec.can_edit),
+      is_mine: Boolean(rec.is_mine),
+      updated_at: rec.updated_at || rec.created_at || '',
+    }
+
+    isHistoryOpen.value = false
+    showToast(`已載入雲端 TOPO「${rec.title}」（上傳者：${rec.author_name}）`)
+  } catch (err) {
+    errorMessage.value = err.message || '載入雲端 TOPO 紀錄失敗'
+  } finally {
+    isCloudLoading.value = false
+  }
+}
+
+async function deleteCloudRecord(rec) {
+  if (!confirm(`確定要永久刪除雲端 TOPO「${rec.title}」嗎？（無法復原）`)) {
+    return
+  }
+
+  errorMessage.value = ''
+  try {
+    const res = await fetch(`/api/topo/records/${encodeURIComponent(rec.id)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+    })
+    const data = await parseJsonSafe(res)
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || '刪除失敗')
+    }
+    if (currentCloudRecord.value?.id === rec.id) {
+      currentCloudRecord.value = null
+    }
+    await fetchCloudRecords()
+    showToast(`已刪除雲端 TOPO「${rec.title}」`)
+  } catch (err) {
+    errorMessage.value = err.message || '刪除失敗'
+  }
+}
+
+function openSaveCloudModal() {
+  saveTitle.value = routeInfo.name.trim() || currentCloudRecord.value?.title || ''
+  saveNote.value = routeInfo.note.trim() || currentCloudRecord.value?.note || ''
+  saveMode.value = currentCloudRecord.value?.can_edit ? 'update' : 'create'
+  isSaveModalOpen.value = true
+}
+
+async function submitCloudSave() {
+  const trimmedTitle = saveTitle.value.trim()
+  const trimmedNote = saveNote.value.trim()
+
+  if (!trimmedTitle) {
+    alert('請輸入路線名稱')
+    return
+  }
+
+  const isUpdate = saveMode.value === 'update' && Boolean(currentCloudRecord.value?.can_edit)
+
+  errorMessage.value = ''
+  clearToast()
+  isSavingCloud.value = true
+
+  try {
+    const endpoint = isUpdate
+      ? `/api/topo/records/${encodeURIComponent(currentCloudRecord.value.id)}`
+      : '/api/topo/records'
+    const method = isUpdate ? 'PUT' : 'POST'
+
+    const res = await fetch(endpoint, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        title: trimmedTitle,
+        note: trimmedNote,
+        items: items.value,
+      }),
+    })
+    const data = await parseJsonSafe(res)
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || '雲端儲存失敗')
+    }
+
+    routeInfo.name = trimmedTitle
+    routeInfo.note = trimmedNote
+    currentCloudRecord.value = data.record
+    isSaveModalOpen.value = false
+
+    await fetchCloudRecords()
+    showToast(
+      isUpdate ? `已覆蓋更新雲端 TOPO「${trimmedTitle}」` : `已上傳新雲端 TOPO「${trimmedTitle}」`,
+    )
+  } catch (err) {
+    errorMessage.value = err.message || '儲存到雲端時發生錯誤'
+  } finally {
+    isSavingCloud.value = false
+  }
 }
 
 /**
- * 建立一筆「路段」節點物件（長度範圍 1~5，可獨立隱藏）
+ * 產生唯一節點識別碼，確保 Vue v-for 與排序穩定
+ */
+function generateNodeId(prefix) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+}
+
+/**
+ * 建立一筆「路段」節點物件（長度範圍 1~5，支援平緩／緩下與上切／爬升，可獨立隱藏）
  */
 function createSegmentNode(overrides = {}) {
   return {
-    id: generateNodeId("seg"),
-    type: "segment",
+    id: generateNodeId('seg'),
+    type: 'segment',
     hidden: false,
     expanded: true,
     lengthLevel: 2,
+    slope: 'flat', // "flat" | "ascent"
+    ascentHeight: 20,
     terrains: [],
-    waterDepth: "dry",
+    waterDepth: 'dry',
     hazards: [],
-    jumpHeight: "",
-    escapeSide: "左岸",
-    note: "",
-    ...overrides
-  };
+    jumpHeight: '',
+    escapeSide: '左岸',
+    campTents: '',
+    note: '',
+    ...overrides,
+  }
 }
 
 /**
@@ -565,101 +1124,235 @@ function createSegmentNode(overrides = {}) {
  */
 function createWaterfallNode(height = 15, overrides = {}) {
   return {
-    id: generateNodeId("wf"),
-    type: "waterfall",
+    id: generateNodeId('wf'),
+    type: 'waterfall',
     hidden: false,
     expanded: true,
     height,
-    shape: "vertical",
-    anchorSide: "左岸",
-    anchorCategory: "artificial",
-    anchorDetail: "雙點",
-    techTags: ["垂降"],
-    baseWaterDepth: "dry",
+    shape: 'vertical',
+    bypassSide: '左岸',
+    anchorSide: '左岸',
+    anchorCategory: 'artificial',
+    anchorDetail: '雙點',
+    techTags: ['垂降'],
+    baseWaterDepth: 'dry',
     baseHazards: [],
-    note: "",
-    ...overrides
-  };
+    note: '',
+    ...overrides,
+  }
 }
 
 // ===== 頁面核心響應式狀態 =====
 const routeInfo = reactive({
-  name: "",
-  note: ""
-});
+  name: '',
+  note: '',
+})
 
 // 預設提供一段入溪路段 ＋ 兩座瀑布 ＋ 一段瀑間路段，方便開啟後立即體驗
 const items = ref([
   createSegmentNode({
     expanded: false,
     lengthLevel: 1,
-    terrains: ["平溪涉水"]
+    terrains: ['平溪涉水'],
   }),
   createWaterfallNode(15, { expanded: false }),
-  createSegmentNode({ expanded: false, lengthLevel: 2, terrains: ["巨石區"] }),
+  createSegmentNode({ expanded: false, lengthLevel: 2, terrains: ['巨石區'] }),
   createWaterfallNode(20, {
     expanded: true,
-    anchorCategory: "natural",
-    anchorDetail: "繞樹",
-    anchorSide: "右岸"
-  })
-]);
+    anchorCategory: 'natural',
+    anchorDetail: '繞樹',
+    anchorSide: '右岸',
+  }),
+])
 
 /**
- * 為目前所有「未隱藏」的瀑布計算連續編號（W1、W2...），讓編輯清單與圖紙編號完全一致
+ * 取得瀑布節點的延伸角色（橫移屬於下一座瀑布、中繼站屬於前一座瀑布；高繞不適用）
  */
-const waterfallNumberMap = computed(() => {
-  const map = {};
-  let num = 0;
-  items.value.forEach((item) => {
-    if (item.type === "waterfall" && !item.hidden) {
-      num += 1;
-      map[item.id] = num;
-    }
-  });
-  return map;
-});
-
-/**
- * 即時計算所有「未隱藏」瀑布的核心統計：瀑布數、最長單段垂降、建議總繩長（最高瀑 × 3）
- */
-const stats = computed(() => {
-  const activeWaterfalls = items.value.filter(
-    (item) => item.type === "waterfall" && !item.hidden
-  );
-  const heights = activeWaterfalls.map((w) =>
-    Math.max(0, Number(w.height) || 0)
-  );
-  const maxDrop = heights.length > 0 ? Math.max(...heights) : 0;
-
-  return {
-    waterfallCount: activeWaterfalls.length,
-    maxDrop,
-    suggestedRope: maxDrop * 3
-  };
-});
-
-/**
- * 在路線結尾新增一筆「路段」節點並自動展開以便編輯
- */
-function addSegmentNode() {
-  items.value.push(createSegmentNode({ expanded: true, lengthLevel: 2 }));
+function getWaterfallPitchFlags(item) {
+  const isBypass = item?.shape === 'bypass'
+  const tags = Array.isArray(item?.techTags) ? item.techTags : []
+  const isRelay = !isBypass && tags.includes('中繼站')
+  const isTraverse = !isBypass && (tags.includes('橫移') || item?.shape === 'traverse')
+  return { isBypass, isRelay, isTraverse }
 }
 
 /**
- * 在路線結尾新增一筆「瀑布」節點並自動展開以便編輯
+ * 產生清單標題列上的瀑布編號徽章文字
+ */
+function getWaterfallBadgeLabel(item) {
+  if (item.hidden) return '瀑布'
+  const num = waterfallNumberMap.value[item.id]
+  const { isRelay, isTraverse } = getWaterfallPitchFlags(item)
+  const subLabels = []
+  if (isTraverse) subLabels.push('橫移')
+  if (isRelay) subLabels.push('中繼站')
+  if (subLabels.length > 0) {
+    return `W${num} ${subLabels.join('・')}`
+  }
+  return `瀑布 W${num}`
+}
+
+/**
+ * 為目前所有「未隱藏」的瀑布計算連續編號（W1、W2...）：
+ * - 中繼站：與「前一座」瀑布同名不累加（W1 → W1 中繼站）
+ * - 橫移：與「下一座」瀑布同名不累加（W1 → W2 橫移 → W2）
+ */
+const waterfallNumberMap = computed(() => {
+  const map = {}
+  let num = 0
+  let prevWasTraverse = false
+
+  items.value.forEach((item) => {
+    if (item.type !== 'waterfall' || item.hidden) return
+    const { isBypass, isRelay, isTraverse } = getWaterfallPitchFlags(item)
+
+    if (isRelay) {
+      if (num === 0) num = 1
+      prevWasTraverse = false
+    } else if (isTraverse) {
+      if (!prevWasTraverse || num === 0) {
+        num += 1
+      }
+      prevWasTraverse = true
+    } else if (isBypass) {
+      num += 1
+      prevWasTraverse = false
+    } else {
+      if (!prevWasTraverse || num === 0) {
+        num += 1
+      }
+      prevWasTraverse = false
+    }
+
+    map[item.id] = num
+  })
+  return map
+})
+
+/**
+ * 即時計算所有「未隱藏」瀑布的核心統計：瀑布數（同瀑之橫移／中繼站不重複計數）、最長單段垂降、建議總繩長（最高瀑 × 3）
+ */
+const stats = computed(() => {
+  const activeWaterfalls = items.value.filter((item) => item.type === 'waterfall' && !item.hidden)
+  const heights = activeWaterfalls.map((w) => Math.max(0, Number(w.height) || 0))
+  const maxDrop = heights.length > 0 ? Math.max(...heights) : 0
+  const assignedNums = Object.values(waterfallNumberMap.value)
+  const waterfallCount = assignedNums.length > 0 ? Math.max(...assignedNums) : 0
+
+  return {
+    waterfallCount,
+    maxDrop,
+    suggestedRope: maxDrop * 3,
+  }
+})
+
+/**
+ * 清空目前編輯狀態並開啟一份全新的空白 TOPO（解除與舊雲端紀錄的關聯）
+ */
+function startNewTopo() {
+  const confirmText = currentCloudRecord.value
+    ? `確定要關閉「${currentCloudRecord.value.title}」並開啟一份全新的空白 TOPO 嗎？（未儲存的修改將會清除）`
+    : '確定要清空目前內容並開啟一份全新的空白 TOPO 嗎？（未儲存的修改將會清除）'
+
+  if (!confirm(confirmText)) {
+    return
+  }
+
+  errorMessage.value = ''
+  clearToast()
+  currentCloudRecord.value = null
+  isHistoryOpen.value = false
+  routeInfo.name = ''
+  routeInfo.note = ''
+  items.value = [createSegmentNode({ expanded: true, lengthLevel: 2 })]
+  clearTopoDraft()
+  showToast('已開啟全新的空白 TOPO')
+}
+
+/**
+ * 新增或插入節點後自動收合其他節點，並捲動聚焦到剛建立的卡片
+ */
+function collapseOtherNodes() {
+  items.value.forEach((item) => {
+    item.expanded = false
+  })
+}
+
+function focusNewNode(nodeId) {
+  nextTick(() => {
+    const el = document.querySelector(`[data-node-id="${nodeId}"]`)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  })
+}
+
+/**
+ * 在路線結尾新增一筆「路段」節點（自動收合其他節點並聚焦新卡片）
+ */
+function addSegmentNode() {
+  collapseOtherNodes()
+  const node = createSegmentNode({ expanded: true, lengthLevel: 2 })
+  items.value.push(node)
+  focusNewNode(node.id)
+}
+
+/**
+ * 在路線結尾新增一筆「瀑布」節點（自動收合其他節點並聚焦新卡片）
  */
 function addWaterfallNode() {
-  items.value.push(createWaterfallNode(15, { expanded: true }));
+  collapseOtherNodes()
+  const node = createWaterfallNode(15, { expanded: true })
+  items.value.push(node)
+  focusNewNode(node.id)
+}
+
+/**
+ * 在指定節點正下方插入一筆「路段」節點
+ */
+function insertSegmentAfter(index) {
+  collapseOtherNodes()
+  const node = createSegmentNode({ expanded: true, lengthLevel: 2 })
+  items.value.splice(index + 1, 0, node)
+  focusNewNode(node.id)
+}
+
+/**
+ * 在指定節點正下方插入一筆「瀑布」節點
+ */
+function insertWaterfallAfter(index) {
+  collapseOtherNodes()
+  const node = createWaterfallNode(15, { expanded: true })
+  items.value.splice(index + 1, 0, node)
+  focusNewNode(node.id)
+}
+
+/**
+ * 依路段坡度回傳對應的路況選項清單
+ */
+function getTerrainOptions(seg) {
+  return seg.slope === 'ascent' ? ASCENT_TERRAIN_OPTIONS : TERRAIN_OPTIONS
+}
+
+/**
+ * 切換路段坡度方向：自動清除不屬於該坡度的路況，上切時同步清除水深與危險水域標示
+ */
+function handleSlopeChange(seg) {
+  const allowed = getTerrainOptions(seg)
+  seg.terrains = (seg.terrains || []).filter((t) => allowed.includes(t))
+  if (seg.slope === 'ascent') {
+    seg.waterDepth = 'dry'
+    seg.hazards = []
+  }
 }
 
 /**
  * 切換指定節點的「暫時隱藏」狀態（隱藏時自動收合以保持編輯畫面清爽）
  */
 function toggleItemHidden(item) {
-  item.hidden = !item.hidden;
+  item.hidden = !item.hidden
   if (item.hidden) {
-    item.expanded = false;
+    item.expanded = false
   }
 }
 
@@ -667,20 +1360,20 @@ function toggleItemHidden(item) {
  * 上下調整任意路段或瀑布節點的順序（direction 為 -1 上移，+1 下移）
  */
 function moveItem(index, direction) {
-  const targetIndex = index + direction;
-  if (targetIndex < 0 || targetIndex >= items.value.length) return;
-  const list = items.value;
-  const temp = list[index];
-  list[index] = list[targetIndex];
-  list[targetIndex] = temp;
+  const targetIndex = index + direction
+  if (targetIndex < 0 || targetIndex >= items.value.length) return
+  const list = items.value
+  const temp = list[index]
+  list[index] = list[targetIndex]
+  list[targetIndex] = temp
 }
 
 /**
  * 刪除指定索引的節點（至少保留 1 筆避免列表全空）
  */
 function removeItem(index) {
-  if (items.value.length <= 1) return;
-  items.value.splice(index, 1);
+  if (items.value.length <= 1) return
+  items.value.splice(index, 1)
 }
 
 /**
@@ -688,33 +1381,44 @@ function removeItem(index) {
  */
 function setAllExpanded(expanded) {
   items.value.forEach((item) => {
-    item.expanded = expanded;
-  });
+    item.expanded = expanded
+  })
+}
+
+/**
+ * 切換瀑布型態：選為高繞時確保岸別為左岸／右岸，並清除不需顯示的瀑底設定
+ */
+function handleWaterfallShapeChange(wf) {
+  if (wf.shape === 'bypass') {
+    if (wf.bypassSide !== '左岸' && wf.bypassSide !== '右岸') {
+      wf.bypassSide = wf.anchorSide === '右岸' ? '右岸' : '左岸'
+    }
+    wf.baseWaterDepth = 'dry'
+    wf.baseHazards = []
+  }
 }
 
 /**
  * 依固定點類型回傳對應的動態細項選項
- * - 人工固定點：單點、雙點
- * - 天然固定點：繞樹、繩環
  */
 function getAnchorDetailOptions(category) {
-  if (category === "natural") {
-    return ["繞樹", "繩環"];
+  if (category === 'natural') {
+    return ['繞樹', '繩環']
   }
-  return ["單點", "雙點"];
+  return ['單點', '雙點']
 }
 
 /**
- * 切換固定點類型時自動重設對應的細項欄位，避免殘留不相符的舊值
+ * 切換固定點類型時自動重設對應的細項欄位
  */
 function handleAnchorCategoryChange(wf) {
-  if (wf.anchorCategory === "none") {
-    wf.anchorDetail = "";
-    return;
+  if (wf.anchorCategory === 'none') {
+    wf.anchorDetail = ''
+    return
   }
-  const options = getAnchorDetailOptions(wf.anchorCategory);
+  const options = getAnchorDetailOptions(wf.anchorCategory)
   if (!options.includes(wf.anchorDetail)) {
-    wf.anchorDetail = options[0];
+    wf.anchorDetail = options[0]
   }
 }
 
@@ -722,19 +1426,19 @@ function handleAnchorCategoryChange(wf) {
  * 依路段寬度等級（1~5）回傳中文寬度說明
  */
 function getLengthLabel(level) {
-  const idx = Math.max(1, Math.min(5, Number(level) || 1));
-  return LENGTH_LABELS[idx];
+  const idx = Math.max(1, Math.min(5, Number(level) || 1))
+  return LENGTH_LABELS[idx]
 }
 
 /**
  * 通用複選標籤切換：已存在就移除，不存在就加入
  */
 function toggleArrayItem(arr, value) {
-  const idx = arr.indexOf(value);
+  const idx = arr.indexOf(value)
   if (idx >= 0) {
-    arr.splice(idx, 1);
+    arr.splice(idx, 1)
   } else {
-    arr.push(value);
+    arr.push(value)
   }
 }
 
@@ -742,75 +1446,117 @@ function toggleArrayItem(arr, value) {
  * 產生瀑布收合列上的簡短摘要（固定點 ＋ 瀑底危險）
  */
 function summarizeWaterfall(wf) {
-  let anchorSummary = "無固定點";
-  if (wf.anchorCategory === "artificial") {
-    anchorSummary = `${wf.anchorSide}・人工${wf.anchorDetail || "雙點"}`;
-  } else if (wf.anchorCategory === "natural") {
-    anchorSummary = `${wf.anchorSide}・天然(${wf.anchorDetail || "繞樹"})`;
+  if (wf.shape === 'bypass') {
+    return `高繞（${wf.bypassSide === '右岸' ? '右岸' : '左岸'}）`
   }
-  const hazardText =
-    wf.baseHazards.length > 0 ? ` ｜ ⚠ ${wf.baseHazards.join("、")}` : "";
-  return `${anchorSummary}${hazardText}`;
+  let anchorSummary = '無固定點'
+  if (wf.anchorCategory === 'artificial') {
+    anchorSummary = `${wf.anchorSide}・人工${wf.anchorDetail || '雙點'}`
+  } else if (wf.anchorCategory === 'natural') {
+    anchorSummary = `${wf.anchorSide}・天然(${wf.anchorDetail || '繞樹'})`
+  }
+  const hazardText = wf.baseHazards.length > 0 ? ` ｜ ⚠ ${wf.baseHazards.join('、')}` : ''
+  return `${anchorSummary}${hazardText}`
 }
 
 /**
- * 產生路段收合列上的簡短摘要（寬度等級 ＋ 路況 ＋ 危險）
+ * 產生路段收合列上的簡短摘要（寬度等級 ＋ 爬升高度 ＋ 路況 ＋ 危險）
  */
 function summarizeSegment(seg) {
-  const lengthTag = getLengthLabel(seg.lengthLevel);
+  const lengthTag = getLengthLabel(seg.lengthLevel)
+  const isAscent = seg.slope === 'ascent'
+  const ascentM = Number(seg.ascentHeight) || 0
+  const slopeTag = isAscent ? (ascentM > 0 ? `↗ 爬升 +${ascentM}m` : '↗ 上切爬升') : ''
   const terrainText =
-    seg.terrains.length > 0 ? seg.terrains.join("、") : "一般溪床";
-  const hazardText =
-    seg.hazards.length > 0 ? ` ｜ ⚠ ${seg.hazards.join("、")}` : "";
-  return `[${lengthTag}] ${terrainText}${hazardText}`;
+    seg.terrains.length > 0
+      ? seg.terrains
+          .map((t) => {
+            if (t === '跳水' && seg.jumpHeight) return `跳水(${seg.jumpHeight}m)`
+            if (t === '營地' && seg.campTents) return `營地(${seg.campTents}頂)`
+            return t
+          })
+          .join('、')
+      : isAscent
+        ? ''
+        : '一般溪床'
+  const mainText = [slopeTag, terrainText].filter(Boolean).join(' ｜ ')
+  const hazardText = seg.hazards.length > 0 ? ` ｜ ⚠ ${seg.hazards.join('、')}` : ''
+  return `[${lengthTag}] ${mainText}${hazardText}`
 }
 
 /**
- * 整理匯入的路段物件，確保寬度落在 1~5 且水深符合新版規格
+ * 整理匯入的路段物件，確保寬度、坡度、路況與水深符合新版規格
  */
 function normalizeSegment(raw) {
-  const level = Math.max(1, Math.min(5, Number(raw?.lengthLevel) || 2));
+  const level = Math.max(1, Math.min(5, Number(raw?.lengthLevel) || 2))
+  const slope = raw?.slope === 'ascent' ? 'ascent' : 'flat'
+  const ascentHeight = Math.max(0, Number(raw?.ascentHeight ?? 20) || 0)
   const waterDepth =
-    raw?.waterDepth === "bottomless" ? "swim" : raw?.waterDepth || "dry";
+    slope === 'ascent'
+      ? 'dry'
+      : raw?.waterDepth === 'bottomless'
+        ? 'swim'
+        : raw?.waterDepth || 'dry'
+  const allowedTerrains = slope === 'ascent' ? ASCENT_TERRAIN_OPTIONS : TERRAIN_OPTIONS
+  const terrains = Array.isArray(raw?.terrains)
+    ? raw.terrains.filter((t) => allowedTerrains.includes(t))
+    : []
+
   return createSegmentNode({
     ...raw,
-    id: raw?.id || generateNodeId("seg"),
-    type: "segment",
+    id: raw?.id || generateNodeId('seg'),
+    type: 'segment',
     expanded: false,
     hidden: Boolean(raw?.hidden),
     lengthLevel: level,
-    waterDepth
-  });
+    slope,
+    ascentHeight,
+    terrains,
+    hazards: slope === 'ascent' ? [] : Array.isArray(raw?.hazards) ? raw.hazards : [],
+    campTents: raw?.campTents ?? '',
+    waterDepth,
+  })
 }
 
 /**
  * 整理匯入的瀑布物件，確保固定點動態細項與水深符合新版規格
  */
 function normalizeWaterfall(raw) {
-  const category = raw?.anchorCategory || "artificial";
-  const fallbackDetail = category === "natural" ? "繞樹" : "雙點";
+  const category = raw?.anchorCategory || 'artificial'
+  const fallbackDetail = category === 'natural' ? '繞樹' : '雙點'
   const detail =
-    category === "none"
-      ? ""
+    category === 'none'
+      ? ''
       : raw?.anchorDetail ||
-        (category === "artificial" &&
-        ["單點", "雙點"].includes(raw?.anchorCount)
+        (category === 'artificial' && ['單點', '雙點'].includes(raw?.anchorCount)
           ? raw.anchorCount
-          : fallbackDetail);
+          : fallbackDetail)
+
+  const wasTraverseShape = raw?.shape === 'traverse'
+  const rawTechTags = Array.isArray(raw?.techTags) ? [...raw.techTags] : ['垂降']
+  if (wasTraverseShape && !rawTechTags.includes('橫移')) {
+    rawTechTags.push('橫移')
+  }
 
   return createWaterfallNode(raw?.height || 15, {
     ...raw,
-    id: raw?.id || generateNodeId("wf"),
-    type: "waterfall",
+    id: raw?.id || generateNodeId('wf'),
+    type: 'waterfall',
+    shape: wasTraverseShape ? 'vertical' : raw?.shape || 'vertical',
     expanded: false,
     hidden: Boolean(raw?.hidden),
+    bypassSide: raw?.bypassSide === '右岸' ? '右岸' : '左岸',
     anchorCategory: category,
     anchorDetail: detail,
+    techTags: rawTechTags,
+    baseHazards: raw?.shape === 'bypass' ? [] : Array.isArray(raw?.baseHazards) ? raw.baseHazards : [],
     baseWaterDepth:
-      raw?.baseWaterDepth === "bottomless"
-        ? "swim"
-        : raw?.baseWaterDepth || "dry"
-  });
+      raw?.shape === 'bypass'
+        ? 'dry'
+        : raw?.baseWaterDepth === 'bottomless'
+          ? 'swim'
+          : raw?.baseWaterDepth || 'dry',
+  })
 }
 
 /**
@@ -820,72 +1566,138 @@ function exportTopoJson() {
   const payload = {
     version: 3,
     routeInfo: { ...routeInfo },
-    items: items.value
-  };
+    items: items.value,
+  }
 
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: "application/json;charset=utf-8"
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  const safeName = (routeInfo.name || "canyon-topo").trim();
-  link.download = `${safeName}-topo-project.json`;
-  link.href = url;
-  link.click();
-  URL.revokeObjectURL(url);
+    type: 'application/json;charset=utf-8',
+  })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const safeName = (routeInfo.name || 'canyon-topo').trim()
+  link.download = `${safeName}-topo-project.json`
+  link.href = url
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 /**
- * 讀取 .json 專案檔並還原為節點清單（同時相容舊版 v1/v2 的樹狀結構）
+ * 讀取本機 .json 專案檔並還原為節點清單（同時相容舊版 v1/v2）
  */
 function handleImportJson(event) {
-  const file = event.target.files?.[0];
-  if (!file) return;
+  const file = event.target.files?.[0]
+  if (!file) return
 
-  const reader = new FileReader();
+  const reader = new FileReader()
   reader.onload = () => {
     try {
-      const parsed = JSON.parse(String(reader.result));
-      routeInfo.name = parsed.routeInfo?.name || "";
-      routeInfo.note = parsed.routeInfo?.note || "";
+      const parsed = JSON.parse(String(reader.result))
+      routeInfo.name = parsed.routeInfo?.name || ''
+      routeInfo.note = parsed.routeInfo?.note || ''
+      currentCloudRecord.value = null
 
-      // v3 格式：直接還原 items 陣列
       if (Array.isArray(parsed.items) && parsed.items.length > 0) {
         items.value = parsed.items.map((node) =>
-          node.type === "waterfall"
-            ? normalizeWaterfall(node)
-            : normalizeSegment(node)
-        );
-        return;
+          node.type === 'waterfall' ? normalizeWaterfall(node) : normalizeSegment(node),
+        )
+        showToast(`已讀取本機專案檔「${file.name}」`)
+        return
       }
 
-      // 向下相容舊版 v1 / v2（entrySegment + waterfalls）
       if (Array.isArray(parsed.waterfalls) && parsed.waterfalls.length > 0) {
-        const converted = [];
-        if (
-          parsed.entrySegment &&
-          Number(parsed.entrySegment.lengthLevel) !== 0
-        ) {
-          converted.push(normalizeSegment(parsed.entrySegment));
+        const converted = []
+        if (parsed.entrySegment && Number(parsed.entrySegment.lengthLevel) !== 0) {
+          converted.push(normalizeSegment(parsed.entrySegment))
         }
         parsed.waterfalls.forEach((wf) => {
-          converted.push(normalizeWaterfall(wf));
+          converted.push(normalizeWaterfall(wf))
           if (wf.afterSegment && Number(wf.afterSegment.lengthLevel) !== 0) {
-            converted.push(normalizeSegment(wf.afterSegment));
+            converted.push(normalizeSegment(wf.afterSegment))
           }
-        });
+        })
         if (converted.length > 0) {
-          items.value = converted;
+          items.value = converted
+          showToast(`已讀取本機專案檔「${file.name}」`)
         }
       }
     } catch {
-      // 格式不符時保留原本資料
+      errorMessage.value = '讀取 .json 失敗，請確認檔案格式是否正確'
     } finally {
-      event.target.value = "";
+      event.target.value = ''
     }
-  };
-  reader.readAsText(file);
+  }
+  reader.readAsText(file)
 }
+
+const TOPO_DRAFT_KEY = 'canyon_crest_topo_draft_v1'
+let isTopoDraftReady = false
+
+function clearTopoDraft() {
+  try {
+    localStorage.removeItem(TOPO_DRAFT_KEY)
+  } catch {
+    // 忽略瀏覽器儲存限制
+  }
+}
+
+function saveTopoDraft() {
+  if (!isTopoDraftReady) return
+  try {
+    localStorage.setItem(
+      TOPO_DRAFT_KEY,
+      JSON.stringify({
+        routeInfo: { name: routeInfo.name, note: routeInfo.note },
+        items: items.value,
+        currentCloudRecord: currentCloudRecord.value,
+      }),
+    )
+  } catch {
+    // 忽略儲存空間滿或無痕模式限制
+  }
+}
+
+function restoreTopoDraft() {
+  try {
+    const raw = localStorage.getItem(TOPO_DRAFT_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return
+
+    routeInfo.name = parsed.routeInfo?.name || ''
+    routeInfo.note = parsed.routeInfo?.note || ''
+    items.value = parsed.items.map((node) => {
+      const normalized =
+        node.type === 'waterfall' ? normalizeWaterfall(node) : normalizeSegment(node)
+      return { ...normalized, expanded: Boolean(node.expanded) }
+    })
+    currentCloudRecord.value =
+      parsed.currentCloudRecord && parsed.currentCloudRecord.id
+        ? parsed.currentCloudRecord
+        : null
+  } catch {
+    // 忽略損壞的草稿資料
+  }
+}
+
+watch(
+  [() => routeInfo.name, () => routeInfo.note, items, currentCloudRecord],
+  () => {
+    saveTopoDraft()
+  },
+  { deep: true },
+)
+
+onMounted(() => {
+  restoreTopoDraft()
+  isTopoDraftReady = true
+  fetchCloudRecords()
+})
+
+onBeforeUnmount(() => {
+  if (toastTimer) {
+    clearTimeout(toastTimer)
+  }
+})
 </script>
 
 <style scoped>
@@ -904,6 +1716,37 @@ function handleImportJson(event) {
   gap: 4px;
 }
 
+.topo-header-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cloud-active-badge {
+  background-color: #eef2ff;
+  color: #4338ca;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.btn-header-new {
+  background-color: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #86efac;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.btn-header-new:hover {
+  background-color: #dcfce7;
+}
+
 .page-title {
   margin: 0;
   font-size: 1.4rem;
@@ -916,13 +1759,13 @@ function handleImportJson(event) {
   color: #64748b;
 }
 
-.header-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.hidden-input {
-  display: none;
+.error-banner {
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  padding: 12px 16px;
+  border-radius: 8px;
+  font-size: 0.9rem;
 }
 
 .panel-card {
@@ -962,62 +1805,25 @@ function handleImportJson(event) {
 }
 
 .text-input,
-.select-input {
+.select-input,
+.textarea-input {
   padding: 7px 10px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   font-size: 0.86rem;
+  font-family: inherit;
   color: #0f172a;
   background-color: #ffffff;
+  box-sizing: border-box;
+}
+
+.textarea-input {
+  width: 100%;
+  resize: vertical;
 }
 
 .small-num {
   width: 96px;
-}
-
-.summary-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
-}
-
-.stat-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.stat-chip {
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 8px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.stat-chip.highlight {
-  background-color: #f0f9ff;
-  border-color: #7dd3fc;
-}
-
-.stat-label {
-  font-size: 0.74rem;
-  color: #64748b;
-}
-
-.stat-value {
-  font-size: 1rem;
-  color: #0f172a;
-}
-
-.stat-chip.highlight .stat-value {
-  color: #0369a1;
 }
 
 .tree-toolbar {
@@ -1055,6 +1861,7 @@ function handleImportJson(event) {
   font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .btn-add-segment:hover {
@@ -1070,6 +1877,7 @@ function handleImportJson(event) {
   font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .btn-add-waterfall:hover {
@@ -1093,6 +1901,82 @@ function handleImportJson(event) {
   background-color: #ffffff;
   overflow: hidden;
   transition: opacity 0.15s;
+  scroll-margin-top: 16px;
+}
+
+.node-insert-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 2px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.insert-hint {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.insert-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.btn-insert-segment,
+.btn-insert-waterfall {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-insert-segment {
+  background-color: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.btn-insert-segment:hover {
+  background-color: #dcfce7;
+}
+
+.btn-insert-waterfall {
+  background-color: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.btn-insert-waterfall:hover {
+  background-color: #e0f2fe;
+}
+
+.nodes-append-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  background-color: #f8fafc;
+}
+
+.append-hint {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.append-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .route-node.is-waterfall {
@@ -1126,6 +2010,8 @@ function handleImportJson(event) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  flex: 1;
+  min-width: 0;
 }
 
 .badge-waterfall {
@@ -1163,12 +2049,14 @@ function handleImportJson(event) {
 .node-summary {
   font-size: 0.82rem;
   color: #64748b;
+  overflow-wrap: anywhere;
 }
 
 .node-ops {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .btn-hide-toggle {
@@ -1181,6 +2069,18 @@ function handleImportJson(event) {
   font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hide-toggle-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .btn-hide-toggle:hover {
@@ -1202,6 +2102,10 @@ function handleImportJson(event) {
   color: #334155;
   font-size: 0.82rem;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .btn-icon:hover:not(:disabled) {
@@ -1320,6 +2224,16 @@ function handleImportJson(event) {
   cursor: pointer;
 }
 
+.btn-primary:hover:not(:disabled) {
+  background-color: #0369a1;
+}
+
+.btn-primary:disabled,
+.btn-secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .btn-secondary {
   background-color: #ffffff;
   color: #334155;
@@ -1329,6 +2243,10 @@ function handleImportJson(event) {
   font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: #f1f5f9;
 }
 
 .btn-mini {
@@ -1341,13 +2259,7 @@ function handleImportJson(event) {
   cursor: pointer;
 }
 
-@media (max-width: 720px) {
-  .field-wide {
-    grid-column: span 1;
-  }
-}
-
-/* ===== 右側固定垂直置中功能列（與 GPX 工作台、上河規劃頁一致） ===== */
+/* ===== 右側固定垂直置中功能列 ===== */
 .floating-toolbar {
   position: fixed;
   right: 18px;
@@ -1364,6 +2276,13 @@ function handleImportJson(event) {
   border: 1px solid #e2e8f0;
   border-radius: 16px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+.toolbar-divider {
+  width: 24px;
+  height: 1px;
+  background-color: #e2e8f0;
+  margin: 2px 0;
 }
 
 .toolbar-btn {
@@ -1384,10 +2303,45 @@ function handleImportJson(event) {
     border-color 0.15s ease,
     color 0.15s ease,
     transform 0.12s ease;
+  box-sizing: border-box;
 }
 
-.toolbar-btn:hover {
+.toolbar-btn:hover:not(:disabled) {
   transform: translateY(-1px);
+}
+
+.toolbar-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.toolbar-new {
+  background-color: #f0fdf4;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+.toolbar-new:hover {
+  background-color: #dcfce7;
+}
+
+.toolbar-history {
+  background-color: #f1f5f9;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
+.toolbar-history:hover {
+  background-color: #e2e8f0;
+}
+
+.toolbar-cloud {
+  background-color: #4f46e5;
+  color: #ffffff;
+}
+
+.toolbar-cloud:hover:not(:disabled) {
+  background-color: #4338ca;
 }
 
 .toolbar-import {
@@ -1417,11 +2371,28 @@ function handleImportJson(event) {
   flex-shrink: 0;
 }
 
+.toolbar-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background-color: #0284c7;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
+}
+
 .mobile-label {
   display: none;
 }
 
-/* 電腦版滑鼠懸停時於左側浮出文字提示 */
 .toolbar-tooltip {
   position: absolute;
   right: calc(100% + 12px);
@@ -1448,37 +2419,466 @@ function handleImportJson(event) {
   transform: translateY(-50%) translateX(0);
 }
 
+/* ===== 底部浮動通知（Toast） ===== */
+.bottom-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1850;
+  max-width: min(640px, calc(100vw - 32px));
+  background-color: #0f172a;
+  color: #f8fafc;
+  padding: 11px 16px;
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.24);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.toast-text {
+  word-break: break-word;
+}
+
+.toast-close {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-size: 0.95rem;
+  cursor: pointer;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+.toast-close:hover {
+  color: #ffffff;
+}
+
+.toast-slide-enter-active,
+.toast-slide-leave-active {
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease;
+}
+
+.toast-slide-enter-from,
+.toast-slide-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 16px);
+}
+
+/* ===== 側滑抽屜：雲端共享 TOPO 紀錄 ===== */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.45);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 1600;
+}
+
+.history-drawer {
+  width: 100%;
+  max-width: 440px;
+  height: 100%;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -8px 0 28px rgba(15, 23, 42, 0.16);
+}
+
+.drawer-header {
+  padding: 18px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.drawer-header h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  color: #0f172a;
+}
+
+.drawer-sub {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.drawer-controls {
+  padding: 14px 20px;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.drawer-tab {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #475569;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drawer-tab.active {
+  background-color: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.history-empty {
+  text-align: center;
+  padding: 28px 16px;
+  font-size: 0.88rem;
+  color: #94a3b8;
+}
+
+.history-card {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.history-card:hover {
+  border-color: #0284c7;
+  background-color: #f0f9ff;
+}
+
+.history-card.active {
+  border-color: #0284c7;
+  background-color: #e0f2fe;
+}
+
+.history-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.history-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.history-card-title {
+  font-size: 0.95rem;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.active-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: #0284c7;
+  color: #ffffff;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.author-tag {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #0369a1;
+  background-color: #e0f2fe;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.history-card-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #475569;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.history-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.history-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.history-time {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.history-card-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.history-load-btn {
+  background-color: #0284c7;
+  color: #ffffff;
+  border: none;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-load-btn:hover {
+  background-color: #0369a1;
+}
+
+.history-del-btn {
+  background-color: #fff1f2;
+  color: #be123c;
+  border: 1px solid #fecdd3;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-del-btn:hover {
+  background-color: #ffe4e6;
+}
+
+/* ===== 儲存至雲端彈窗 ===== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1700;
+}
+
+.modal-card {
+  background-color: #ffffff;
+  width: 100%;
+  max-width: 500px;
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 14px;
+  padding: 22px;
+  box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  color: #0f172a;
+}
+
+.btn-close {
+  background: none;
+  border: none;
+  font-size: 1.1rem;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.cloud-summary-box {
+  background-color: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #3730a3;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.83rem;
+  font-weight: 600;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.form-group label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.save-mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background-color: #f8fafc;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
+
+.radio-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 500 !important;
+  color: #1e293b !important;
+  cursor: pointer;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .field-wide {
+    grid-column: span 1;
+  }
+}
+
 /* 手機版：浮動功能列改為底部橫排，並預留底部空間避免遮擋 */
 @media (max-width: 768px) {
   .topo-page {
     padding: 16px 14px 96px;
   }
 
+  .panel-card {
+    padding: 14px 12px;
+  }
+
+  .nodes-append-bar {
+    padding: 10px;
+  }
+
+  .append-hint {
+    display: none;
+  }
+
+  .append-actions {
+    width: 100%;
+  }
+
+  .btn-append {
+    flex: 1;
+    padding: 9px 10px;
+    text-align: center;
+  }
+
+  .node-header {
+    align-items: flex-start;
+    padding: 10px 10px;
+    gap: 8px;
+  }
+
+  .btn-hide-toggle {
+    width: 28px;
+    padding: 0;
+  }
+
+  .hide-toggle-label {
+    display: none;
+  }
+
   .floating-toolbar {
-    right: 12px;
-    left: 12px;
-    bottom: 12px;
+    right: 8px;
+    left: 8px;
+    bottom: 8px;
     top: auto;
     transform: none;
     flex-direction: row;
     justify-content: center;
-    padding: 6px 10px;
-    border-radius: 14px;
-    gap: 12px;
+    padding: 6px 8px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+    border-radius: 16px;
+    gap: 6px;
+  }
+
+  .toolbar-divider {
+    width: 1px;
+    height: 26px;
+    margin: 0 2px;
   }
 
   .toolbar-btn {
+    flex: 1;
+    max-width: 80px;
     width: auto;
-    min-width: 72px;
-    height: auto;
-    padding: 6px 12px;
-    gap: 3px;
+    height: 44px;
+    padding: 4px 2px;
+    gap: 2px;
     border-radius: 10px;
   }
 
   .toolbar-icon {
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
+  }
+
+  .toolbar-badge {
+    top: -3px;
+    right: 4px;
+    min-width: 16px;
+    height: 16px;
+    font-size: 0.62rem;
+    line-height: 12px;
   }
 
   .mobile-label {
@@ -1490,6 +2890,12 @@ function handleImportJson(event) {
 
   .toolbar-tooltip {
     display: none;
+  }
+
+  .bottom-toast {
+    bottom: 72px;
+    font-size: 0.82rem;
+    padding: 9px 13px;
   }
 }
 </style>

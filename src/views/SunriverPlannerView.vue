@@ -2,12 +2,30 @@
   <div class="planner-page">
     <!-- 頂部標題列（主要操作已移至右側固定浮動功能列） -->
     <header class="planner-header">
-      <h1 class="page-title">百岳上河行程規劃與時間試算</h1>
+      <div class="planner-header-top">
+        <h1 class="page-title">百岳上河行程規劃與時間試算</h1>
+        <FeatureHelpModal guide-key="sunriver" />
+        <span v-if="currentCloudRecord" class="cloud-active-badge">
+          ☁️ 雲端紀錄・{{ currentCloudRecord.author_name }}（{{ currentCloudRecord.updated_at }}）
+        </span>
+        <button
+          v-if="currentCloudRecord"
+          type="button"
+          class="btn-header-new"
+          @click="startNewPlan"
+        >
+          ＋ 開新行程
+        </button>
+      </div>
       <p class="page-subtitle">
-        階段式挑選起點與連接節點，每日獨立管理與新增速度倍率，並可匯出含公式的離線
+        階段式挑選起點與連接節點，支援拖曳調整行程順序、雲端共享儲存，並可匯出含公式的離線
         Excel
       </p>
     </header>
+
+    <div v-if="errorMessage" class="error-banner">
+      {{ errorMessage }}
+    </div>
 
     <!-- 1. 行程數據總覽（固定置頂） -->
     <section class="stats-overview-grid">
@@ -22,6 +40,11 @@
       <div class="stat-pill highlight">
         <span class="stat-label">總換算步程（不含休息）</span>
         <strong>{{ formatDuration(tripStats.totalWalking) }}</strong>
+        <span v-if="tripStats.matchedCrowdLegs > 0" class="stat-crowd-sub">
+          📊 實測配對 {{ tripStats.matchedCrowdLegs }} 段：{{ tripStats.crowdDistanceKm }}km · +{{
+            tripStats.crowdAscentM
+          }}m / -{{ tripStats.crowdDescentM }}m
+        </span>
       </div>
       <div class="stat-pill">
         <span class="stat-label">
@@ -64,61 +87,74 @@
     <!-- 3. 階段式選點 ＋ 插入其他活動操作台 -->
     <section class="panel-card builder-card">
       <div class="builder-top-bar">
-        <div class="active-day-switcher">
-          <span class="builder-badge">目前編輯</span>
-          <button
-            v-for="(day, dIdx) in days"
-            :key="day.id"
-            type="button"
-            :class="['day-tab-btn', { active: dIdx === activeDayIndex }]"
-            @click="activeDayIndex = dIdx"
-          >
-            {{ day.dayLabel }}
-            <span v-if="getDayDateText(dIdx)" class="tab-date">
-              {{ getDayDateText(dIdx) }}
-            </span>
-          </button>
+        <div class="builder-day-row">
+          <div class="active-day-switcher">
+            <button
+              v-for="(day, dIdx) in days"
+              :key="day.id"
+              type="button"
+              :class="['day-tab-btn', { active: dIdx === activeDayIndex }]"
+              @click="activeDayIndex = dIdx"
+            >
+              <span v-if="dIdx === activeDayIndex" class="day-active-dot"></span>
+              <span>{{ day.dayLabel }}</span>
+              <span v-if="getDayDateText(dIdx)" class="tab-date">
+                {{ getDayDateText(dIdx) }}
+              </span>
+              <span v-if="day.sectionLabel" class="tab-section">
+                {{ day.sectionLabel }}
+              </span>
+            </button>
 
-          <button
-            v-if="!hasDayZero"
-            type="button"
-            class="btn-add-day-lite"
-            @click="addDayZero"
-          >
-            ＋ D0 交通
-          </button>
-          <button type="button" class="btn-add-day-lite" @click="addBlankDay">
-            ＋ 新增一天
-          </button>
+            <button
+              v-if="!hasDayZero"
+              type="button"
+              class="btn-add-day-lite"
+              @click="addDayZero"
+            >
+              ＋ D0 交通
+            </button>
+            <button type="button" class="btn-add-day-lite" @click="addBlankDay">
+              ＋ 新增一天
+            </button>
+          </div>
+
+          <div class="builder-right-ops">
+            <button
+              v-if="activeDayTrailNode"
+              type="button"
+              class="btn-camp-next"
+              @click="campAndStartNextDay"
+            >
+              在「{{ activeDayTrailNode }}」紮營，開隔日行程
+            </button>
+          </div>
         </div>
 
-        <div class="builder-right-ops">
-          <button
-            v-if="currentTrailNode"
-            type="button"
-            class="btn-camp-next"
-            @click="campAndStartNextDay"
-          >
-            在「{{ currentTrailNode }}」紮營，開隔日行程
-          </button>
-        </div>
+        <p class="builder-banner-guide">
+          先點選上方天數分頁，下方「步道選點」與「插入活動」皆會加入到該天行程
+        </p>
       </div>
 
       <div class="builder-columns">
         <!-- 左側：步道選點（先選起點 -> 只顯示連接節點與正常上河時間） -->
         <div class="builder-box">
           <div class="box-header">
-            <h2 class="box-title">
-              {{
-                !currentTrailNode || isPickingStart
-                  ? "選擇登山口／路線起點"
-                  : `從「${currentTrailNode}」接續下一站`
-              }}
-            </h2>
+            <div class="box-title-group">
+              <h2 class="box-title">
+                {{
+                  !currentTrailNode || isPickingStart
+                    ? "選擇登山口／路線起點"
+                    : `從「${currentTrailNode}」接續下一站`
+                }}
+              </h2>
+              <span class="box-day-pill">→ {{ activeDay.dayLabel }}</span>
+            </div>
 
             <!-- 上一步／重選：純 Icon 按鈕，滑鼠懸停顯示文字 -->
             <div v-if="currentTrailNode" class="step-controls">
               <button
+                v-if="activeDay.rows.length > 0"
                 type="button"
                 class="btn-icon-tip"
                 data-tooltip="上一步"
@@ -234,7 +270,10 @@
                 v-for="opt in nextNodeOptions"
                 :key="'next-' + opt.name"
                 type="button"
-                class="next-node-card"
+                :class="[
+                  'next-node-card',
+                  { 'is-prev-step': opt.isImmediatePrev && nextNodeOptions.length > 1 }
+                ]"
                 @click="appendTrailNode(opt)"
               >
                 <div class="next-card-top">
@@ -242,7 +281,13 @@
                   <div class="next-badges">
                     <span v-if="opt.centuple" class="tag-centuple">百岳</span>
                     <span v-if="opt.stay" class="tag-stay">宿</span>
-                    <span v-if="opt.isReturnFallback" class="tag-return">
+                    <span
+                      v-if="opt.isImmediatePrev && nextNodeOptions.length > 1"
+                      class="tag-return"
+                    >
+                      剛經過
+                    </span>
+                    <span v-else-if="opt.isReturnFallback" class="tag-return">
                       原路返回
                     </span>
                   </div>
@@ -250,83 +295,138 @@
                 <div class="next-card-time">
                   <span>上河 {{ opt.time }} 分</span>
                 </div>
+                <div
+                  v-if="opt.crowdStat"
+                  class="next-card-crowd"
+                  :title="`實測 P25～P75：${opt.crowdStat.p25_moving_mins}～${opt.crowdStat.p75_moving_mins} 分`"
+                >
+                  📊 實測 {{ Math.round(opt.crowdStat.median_moving_mins) }} 分（{{
+                    opt.crowdStat.sample_count
+                  }}筆）· {{ opt.crowdStat.median_distance_km }}km +{{
+                    opt.crowdStat.median_ascent_m
+                  }}m
+                </div>
               </button>
             </div>
           </div>
         </div>
 
-        <!-- 右側：插入「其他」活動（不改變目前步道位置） -->
+        <!-- 右側：插入「其他」活動（跟隨上方「目前編輯」天數，並清楚區分一鍵快捷與手動自訂表單） -->
         <div class="builder-box custom-box">
-          <div class="box-header">
-            <h2 class="box-title">插入其他活動／休息／車程</h2>
+          <div class="box-header custom-box-header">
+            <div class="box-title-group">
+              <h2 class="box-title">插入其他活動／休息／車程</h2>
+              <span class="box-day-pill">→ {{ activeDay.dayLabel }}</span>
+            </div>
+
+            <div class="insert-pos-toggle" role="group" aria-label="插入位置">
+              <button
+                type="button"
+                :class="[
+                  'pos-toggle-btn',
+                  { active: customInsertPosition === 'end' }
+                ]"
+                @click="customInsertPosition = 'end'"
+              >
+                加在尾端
+              </button>
+              <button
+                type="button"
+                :class="[
+                  'pos-toggle-btn',
+                  { active: customInsertPosition === 'start' }
+                ]"
+                @click="customInsertPosition = 'start'"
+              >
+                加在最前
+              </button>
+            </div>
           </div>
           <p class="custom-desc">
             插入後會累加時間，但不會中斷目前步道接龍位置（例如排完午餐再繼續選下一座山）。
           </p>
 
-          <div class="quick-custom-chips">
+          <!-- 區塊 1：一鍵快速插入（8 格滿版，點擊立即加入所選天數） -->
+          <div class="custom-subsection quick-preset-panel">
+            <div class="subsection-header">
+              <span class="subsection-title">⚡ 一鍵快速插入</span>
+              <span class="subsection-hint">點擊直接加入</span>
+            </div>
+            <div class="quick-custom-chips">
+              <button
+                v-for="preset in CUSTOM_PRESETS"
+                :key="preset.label"
+                type="button"
+                :class="[
+                  'preset-chip',
+                  preset.kind === 'transit' ? 'preset-transit' : 'preset-rest'
+                ]"
+                @click="
+                  appendCustomActivity(preset.name, preset.minutes, preset.kind)
+                "
+              >
+                ＋{{ preset.label }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 區塊 2：手動自訂活動／車程表單 -->
+          <div class="custom-subsection manual-custom-panel">
+            <div class="subsection-header">
+              <span class="subsection-title">✏️ 自訂活動／車程</span>
+              <span class="subsection-hint">手動填寫後按確認加入</span>
+            </div>
+
+            <div class="custom-form-grid">
+              <label class="field-item">
+                <span class="field-label">活動／地點名稱</span>
+                <input
+                  v-model="customForm.name"
+                  type="text"
+                  class="text-input"
+                  placeholder="例如：吃午餐、梅山管制站"
+                />
+              </label>
+
+              <label class="field-item">
+                <span class="field-label">花費時間 (分鐘)</span>
+                <input
+                  v-model.number="customForm.minutes"
+                  type="number"
+                  min="0"
+                  step="5"
+                  class="text-input"
+                />
+              </label>
+
+              <label class="field-item">
+                <span class="field-label">類型</span>
+                <select v-model="customForm.kind" class="select-input">
+                  <option value="rest">休息／活動</option>
+                  <option value="transit">車程／交通</option>
+                </select>
+              </label>
+
+              <label class="field-item">
+                <span class="field-label">備註（選填）</span>
+                <input
+                  v-model="customForm.note"
+                  type="text"
+                  class="text-input"
+                  placeholder="例如：0249車次"
+                />
+              </label>
+            </div>
+
             <button
-              v-for="preset in CUSTOM_PRESETS"
-              :key="preset.label"
               type="button"
-              class="preset-chip"
-              @click="
-                appendCustomActivity(preset.name, preset.minutes, preset.kind)
-              "
+              class="btn-add-custom"
+              :disabled="!customForm.name.trim()"
+              @click="submitCustomForm"
             >
-              ＋ {{ preset.label }}
+              確認加入
             </button>
           </div>
-
-          <div class="custom-form-grid">
-            <label class="field-item">
-              <span class="field-label">活動／地點名稱</span>
-              <input
-                v-model="customForm.name"
-                type="text"
-                class="text-input"
-                placeholder="例如：吃午餐、梅山管制站"
-              />
-            </label>
-
-            <label class="field-item">
-              <span class="field-label">花費時間 (分鐘)</span>
-              <input
-                v-model.number="customForm.minutes"
-                type="number"
-                min="0"
-                step="5"
-                class="text-input"
-              />
-            </label>
-
-            <label class="field-item">
-              <span class="field-label">類型</span>
-              <select v-model="customForm.kind" class="select-input">
-                <option value="rest">休息／活動</option>
-                <option value="transit">車程／交通</option>
-              </select>
-            </label>
-
-            <label class="field-item">
-              <span class="field-label">備註（選填）</span>
-              <input
-                v-model="customForm.note"
-                type="text"
-                class="text-input"
-                placeholder="例如：0249車次"
-              />
-            </label>
-          </div>
-
-          <button
-            type="button"
-            class="btn-add-custom"
-            :disabled="!customForm.name.trim()"
-            @click="submitCustomForm"
-          >
-            加入至 {{ activeDay.dayLabel }}
-          </button>
         </div>
       </div>
     </section>
@@ -336,6 +436,7 @@
       <div
         v-for="(day, dIdx) in computedDays"
         :key="day.id"
+        :data-day-card-id="day.id"
         :class="['day-card', { 'is-active': dIdx === activeDayIndex }]"
       >
         <!-- 每日卡片標題列 -->
@@ -466,11 +567,12 @@
           </button>
         </div>
 
-        <!-- 每日行程明細表 -->
+        <!-- 每日行程明細表（支援拖曳排序與跨日移動） -->
         <div class="table-scroll-wrap">
           <table class="schedule-table">
             <thead>
               <tr>
+                <th class="col-drag" title="按住手把拖曳排序"></th>
                 <th class="col-note">備註</th>
                 <th class="col-name">地標／活動</th>
                 <th class="col-mode">類型／倍率</th>
@@ -482,20 +584,68 @@
             </thead>
 
             <tbody>
-              <tr v-if="day.rows.length === 0">
-                <td colspan="7" class="empty-row-cell">
-                  此日尚無行程，請在上方選擇起點或插入車程／活動。
+              <tr
+                v-if="day.rows.length === 0"
+                :data-empty-day-idx="dIdx"
+                :class="{ 'drop-empty-active': isEmptyDayDropTarget(dIdx) }"
+                @dragover.prevent="onEmptyDayDragOver(dIdx)"
+                @drop.prevent="onDropToEmptyDay(dIdx)"
+              >
+                <td colspan="8" class="empty-row-cell">
+                  此日尚無行程，請在上方選擇起點、插入活動，或直接從其他天拖曳行程到此。
                 </td>
               </tr>
 
               <tr
                 v-for="(row, rIdx) in day.rows"
                 :key="row.id"
+                :data-day-idx="dIdx"
+                :data-row-idx="rIdx"
+                :draggable="dragArmedRowId === row.id"
                 :class="{
                   'row-centuple': row.centuple,
-                  'row-custom': row.type === 'custom'
+                  'row-custom': row.type === 'custom',
+                  'row-dragging':
+                    draggingState?.dayIdx === dIdx &&
+                    draggingState?.rowIdx === rIdx,
+                  'drop-before': isDropTarget(dIdx, rIdx, 'before'),
+                  'drop-after': isDropTarget(dIdx, rIdx, 'after')
                 }"
+                @dragstart="onRowDragStart(dIdx, rIdx, $event)"
+                @dragover.prevent="onRowDragOver(dIdx, rIdx, $event)"
+                @drop.prevent="onRowDrop(dIdx, rIdx)"
+                @dragend="onRowDragEnd"
               >
+                <!-- 拖曳手把（電腦拖曳＋手機觸控拖曳） -->
+                <td class="drag-cell">
+                  <button
+                    type="button"
+                    class="drag-handle-btn"
+                    title="按住拖曳調整順序（支援跨日）"
+                    aria-label="拖曳調整順序"
+                    @mousedown="dragArmedRowId = row.id"
+                    @mouseup="dragArmedRowId = ''"
+                    @touchstart="onTouchDragStart(dIdx, rIdx, $event)"
+                    @touchmove.prevent="onTouchDragMove($event)"
+                    @touchend="onTouchDragEnd"
+                    @touchcancel="onTouchDragEnd"
+                  >
+                    <svg
+                      class="drag-grip-icon"
+                      viewBox="0 0 16 16"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <circle cx="5.5" cy="3.5" r="1.3" />
+                      <circle cx="10.5" cy="3.5" r="1.3" />
+                      <circle cx="5.5" cy="8" r="1.3" />
+                      <circle cx="10.5" cy="8" r="1.3" />
+                      <circle cx="5.5" cy="12.5" r="1.3" />
+                      <circle cx="10.5" cy="12.5" r="1.3" />
+                    </svg>
+                  </button>
+                </td>
+
                 <!-- 備註 -->
                 <td>
                   <input
@@ -512,7 +662,19 @@
                     <input
                       v-model="days[dIdx].rows[rIdx].name"
                       type="text"
-                      class="cell-input name-input"
+                      :class="[
+                        'cell-input',
+                        'name-input',
+                        {
+                          'origin-blank-input':
+                            row.isInitialOriginPlaceholder && !row.name?.trim()
+                        }
+                      ]"
+                      :placeholder="
+                        row.isInitialOriginPlaceholder
+                          ? '輸入出發地點（如：台中車站，不需要可按 ✕ 刪除）'
+                          : ''
+                      "
                     />
                     <span v-if="row.centuple" class="tag-centuple">百岳</span>
                     <span v-if="row.stay" class="tag-stay">宿</span>
@@ -584,23 +746,52 @@
                   </span>
                 </td>
 
-                <!-- 刪除單列 -->
+                <!-- 置頂／上移／下移／刪除單列 -->
                 <td class="center-cell">
-                  <button
-                    type="button"
-                    class="btn-row-del"
-                    title="刪除此列"
-                    @click="removeRow(dIdx, rIdx)"
-                  >
-                    ✕
-                  </button>
+                  <div class="row-ops-group">
+                    <button
+                      type="button"
+                      class="btn-row-move"
+                      title="移至本日最上方"
+                      :disabled="rIdx === 0"
+                      @click="moveRowToTop(dIdx, rIdx)"
+                    >
+                      ⤒
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-row-move"
+                      title="上移一列"
+                      :disabled="rIdx === 0"
+                      @click="moveRowStep(dIdx, rIdx, -1)"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-row-move"
+                      title="下移一列"
+                      :disabled="rIdx === day.rows.length - 1"
+                      @click="moveRowStep(dIdx, rIdx, 1)"
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-row-del"
+                      title="刪除此列"
+                      @click="removeRow(dIdx, rIdx)"
+                    >
+                      ✕
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
 
             <tfoot v-if="day.rows.length > 0">
               <tr class="summary-foot-row">
-                <td colspan="3" class="foot-label">{{ day.dayLabel }} 統計</td>
+                <td colspan="4" class="foot-label">{{ day.dayLabel }} 統計</td>
                 <td class="num-cell">
                   <strong>{{ day.summary.sunriverMins }} 分</strong>
                 </td>
@@ -622,9 +813,86 @@
       </div>
     </section>
 
-    <!-- 5. 右側固定垂直置中功能列（與 GPX 工作台一致，手機版自動改為底部橫排） -->
+    <!-- 5. 右側固定垂直置中功能列（與 GPX / TOPO 一致，手機版自動改為底部橫排） -->
     <aside class="floating-toolbar" aria-label="功能列">
-      <!-- 1. 步程／高差圖 -->
+      <!-- 0. 開啟全新空白行程 -->
+      <button type="button" class="toolbar-btn toolbar-new" @click="startNewPlan">
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="12" y1="18" x2="12" y2="12" />
+          <line x1="9" y1="15" x2="15" y2="15" />
+        </svg>
+        <span class="mobile-label">開新</span>
+        <span class="toolbar-tooltip">開啟新空白行程</span>
+      </button>
+
+      <!-- 1. 雲端共享歷史紀錄 -->
+      <button
+        type="button"
+        class="toolbar-btn toolbar-history"
+        @click="openHistoryDrawer"
+      >
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l4 2" />
+        </svg>
+        <span v-if="cloudRecords.length > 0" class="toolbar-badge">
+          {{ cloudRecords.length }}
+        </span>
+        <span class="mobile-label">紀錄</span>
+        <span class="toolbar-tooltip">
+          共享行程紀錄（{{ cloudRecords.length }}）
+        </span>
+      </button>
+
+      <!-- 2. 儲存／更新到雲端（遊客隱藏） -->
+      <button
+        v-if="!isGuest"
+        type="button"
+        class="toolbar-btn toolbar-cloud"
+        :disabled="isSavingCloud || isCloudLoading"
+        @click="openSaveCloudModal"
+      >
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+          <polyline points="12 13 12 17" />
+          <polyline points="9.5 15.5 12 13 14.5 15.5" />
+        </svg>
+        <span class="mobile-label">雲端</span>
+        <span class="toolbar-tooltip">
+          {{ currentCloudRecord?.can_edit ? "更新 / 另存雲端" : "上傳到雲端共享" }}
+        </span>
+      </button>
+
+      <div class="toolbar-divider"></div>
+
+      <!-- 3. 步程／高差圖 -->
       <button
         type="button"
         class="toolbar-btn toolbar-map"
@@ -647,7 +915,7 @@
 
       <div class="toolbar-divider"></div>
 
-      <!-- 2. 讀取 .json -->
+      <!-- 4. 讀取 .json -->
       <label class="toolbar-btn toolbar-import">
         <svg
           class="toolbar-icon"
@@ -663,7 +931,7 @@
           <line x1="12" y1="3" x2="12" y2="15" />
         </svg>
         <span class="mobile-label">讀取</span>
-        <span class="toolbar-tooltip">讀取專案 .json</span>
+        <span class="toolbar-tooltip">讀取本機 .json</span>
         <input
           type="file"
           accept=".json,application/json"
@@ -672,7 +940,7 @@
         />
       </label>
 
-      <!-- 3. 儲存 .json -->
+      <!-- 5. 下載 .json -->
       <button
         type="button"
         class="toolbar-btn toolbar-save"
@@ -693,13 +961,13 @@
           <polyline points="17 21 17 13 7 13 7 21" />
           <polyline points="7 3 7 8 15 8" />
         </svg>
-        <span class="mobile-label">儲存</span>
-        <span class="toolbar-tooltip">儲存專案 .json</span>
+        <span class="mobile-label">下載</span>
+        <span class="toolbar-tooltip">下載本機 .json</span>
       </button>
 
       <div class="toolbar-divider"></div>
 
-      <!-- 4. 複製行程文字 -->
+      <!-- 6. 複製行程文字 -->
       <button
         type="button"
         :class="['toolbar-btn', 'toolbar-copy', { copied: copySuccess }]"
@@ -736,7 +1004,7 @@
         </span>
       </button>
 
-      <!-- 5. 匯出 Excel (.xlsx) -->
+      <!-- 7. 匯出 Excel (.xlsx) -->
       <button
         type="button"
         :class="['toolbar-btn', 'toolbar-excel', { disabled: isExporting }]"
@@ -765,6 +1033,263 @@
         </span>
       </button>
     </aside>
+
+    <!-- 底部浮動通知（Toast） -->
+    <Transition name="toast-slide">
+      <div
+        v-if="toastMessage"
+        class="bottom-toast"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="toast-text">✅ {{ toastMessage }}</span>
+        <button
+          v-if="toastTargetDayId"
+          type="button"
+          class="toast-jump-btn"
+          @click="scrollToDayCard(toastTargetDayId)"
+        >
+          查看 ↓
+        </button>
+        <button
+          type="button"
+          class="toast-close"
+          aria-label="關閉通知"
+          @click="clearToast"
+        >
+          ✕
+        </button>
+      </div>
+    </Transition>
+
+    <!-- 側滑抽屜：雲端共享百岳上河行程清單 -->
+    <div
+      v-if="isHistoryOpen"
+      class="drawer-backdrop"
+      @mousedown.self="isHistoryOpen = false"
+    >
+      <div class="history-drawer">
+        <div class="drawer-header">
+          <div>
+            <h3>共享百岳行程紀錄</h3>
+            <p class="drawer-sub">
+              所有會員共享瀏覽與載入，原上傳者與管理者可修改或刪除
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn-close-panel"
+            @click="isHistoryOpen = false"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="drawer-controls">
+          <input
+            v-model="historySearch"
+            type="text"
+            class="text-input"
+            placeholder="搜尋行程名稱、百岳、備註或上傳者..."
+          />
+          <div class="drawer-tabs">
+            <button
+              type="button"
+              :class="['drawer-tab', { active: historyFilter === 'all' }]"
+              @click="historyFilter = 'all'"
+            >
+              全部共享（{{ cloudRecords.length }}）
+            </button>
+            <button
+              v-if="!isGuest"
+              type="button"
+              :class="['drawer-tab', { active: historyFilter === 'mine' }]"
+              @click="historyFilter = 'mine'"
+            >
+              我上傳的
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-body">
+          <div
+            v-if="isCloudLoading && cloudRecords.length === 0"
+            class="history-empty"
+          >
+            讀取雲端行程紀錄中...
+          </div>
+          <div
+            v-else-if="filteredCloudRecords.length === 0"
+            class="history-empty"
+          >
+            找不到符合條件的行程紀錄
+          </div>
+
+          <div
+            v-for="rec in filteredCloudRecords"
+            :key="rec.id"
+            :class="[
+              'history-card',
+              { active: currentCloudRecord?.id === rec.id }
+            ]"
+            @click="loadCloudRecord(rec.id)"
+          >
+            <div class="history-card-top">
+              <div class="history-title-wrap">
+                <strong class="history-card-title">{{ rec.title }}</strong>
+                <span
+                  v-if="currentCloudRecord?.id === rec.id"
+                  class="active-pill"
+                >
+                  檢視中
+                </span>
+              </div>
+              <span class="author-tag">👤 {{ rec.author_name }}</span>
+            </div>
+
+            <p v-if="rec.note" class="history-card-desc">
+              {{ rec.note }}
+            </p>
+
+            <div class="history-card-meta">
+              <span>📅 {{ rec.day_count }} 天</span>
+              <span>🥾 步程 {{ formatDuration(rec.total_walking_mins) }}</span>
+              <span v-if="rec.centuples?.length > 0">
+                ⛰️ {{ rec.centuples.length }} 座百岳
+              </span>
+            </div>
+
+            <div v-if="rec.centuples?.length > 0" class="history-peaks-line">
+              {{ rec.centuples.join("、") }}
+            </div>
+
+            <div class="history-card-footer">
+              <span class="history-time">{{
+                rec.updated_at || rec.created_at
+              }}</span>
+              <div class="history-card-btns">
+                <button
+                  type="button"
+                  class="history-load-btn"
+                  @click.stop="loadCloudRecord(rec.id)"
+                >
+                  載入
+                </button>
+                <button
+                  v-if="rec.can_edit"
+                  type="button"
+                  class="history-del-btn"
+                  @click.stop="deleteCloudRecord(rec)"
+                >
+                  刪除
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 儲存至雲端彈窗（獨立 class 避免與步程圖彈窗衝突） -->
+    <div
+      v-if="!isGuest && isSaveModalOpen"
+      class="cloud-modal-backdrop"
+      @mousedown.self="!isSavingCloud && (isSaveModalOpen = false)"
+    >
+      <div class="cloud-modal-card">
+        <div class="cloud-modal-header">
+          <h3>☁️ 儲存行程到雲端共享庫</h3>
+          <button
+            type="button"
+            class="btn-close-panel"
+            :disabled="isSavingCloud"
+            @click="isSaveModalOpen = false"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="cloud-summary-box">
+          <span>📅 共 {{ days.length }} 天</span>
+          <span>⏱ 上河 {{ formatDuration(tripStats.totalSunriver) }}</span>
+          <span>🥾 步程 {{ formatDuration(tripStats.totalWalking) }}</span>
+          <span>⛰️ {{ tripStats.centuples.length }} 座百岳</span>
+        </div>
+
+        <div v-if="currentCloudRecord?.can_edit" class="cloud-form-group">
+          <label>儲存方式</label>
+          <div class="save-mode-group">
+            <label class="radio-option">
+              <input
+                v-model="saveMode"
+                type="radio"
+                value="update"
+                :disabled="isSavingCloud"
+              />
+              <span>覆蓋更新「{{ currentCloudRecord.title }}」</span>
+            </label>
+            <label class="radio-option">
+              <input
+                v-model="saveMode"
+                type="radio"
+                value="create"
+                :disabled="isSavingCloud"
+              />
+              <span>另存為一筆新紀錄</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="cloud-form-group">
+          <label>行程名稱 *</label>
+          <input
+            v-model="saveTitle"
+            type="text"
+            class="text-input"
+            maxlength="100"
+            :disabled="isSavingCloud"
+            placeholder="例如：南一段五日縱走"
+          />
+        </div>
+
+        <div class="cloud-form-group">
+          <label>行程備註（交通／水源／營地說明，選填）</label>
+          <textarea
+            v-model="saveNote"
+            rows="3"
+            maxlength="500"
+            class="textarea-input"
+            :disabled="isSavingCloud"
+            placeholder="例如：進涇橋起登、庫哈諾辛山屋有雨水..."
+          ></textarea>
+        </div>
+
+        <div class="cloud-modal-footer">
+          <button
+            type="button"
+            class="btn-cloud-secondary"
+            :disabled="isSavingCloud"
+            @click="isSaveModalOpen = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn-cloud-primary"
+            :disabled="isSavingCloud"
+            @click="submitCloudSave"
+          >
+            {{
+              isSavingCloud
+                ? "儲存中..."
+                : saveMode === "update" && currentCloudRecord?.can_edit
+                  ? "確認覆蓋更新"
+                  : "確認上傳共享"
+            }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- 6. 上河步程與高差示意圖快速檢視視窗（掛載於 body 避免外層裁切與無法捲動） -->
     <Teleport to="body">
@@ -840,16 +1365,23 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { SunriverImages, SunriverMap } from "../data/sunriverData";
 import { exportSunriverToExcel } from "../utils/exportSunriverExcel";
+import FeatureHelpModal from "../components/FeatureHelpModal.vue";
+import { useAuth } from "../composables/useAuth";
+
+const { isGuest } = useAuth();
 
 const CUSTOM_PRESETS = [
   { label: "小休 15m", name: "休息", minutes: 15, kind: "rest" },
   { label: "拍照 30m", name: "拍照", minutes: 30, kind: "rest" },
+  { label: "拍照 60m", name: "拍照", minutes: 60, kind: "rest" },
   { label: "午餐 30m", name: "午餐", minutes: 30, kind: "rest" },
   { label: "午餐 60m", name: "吃午餐", minutes: 60, kind: "rest" },
-  { label: "車程 60m", name: "接駁車程", minutes: 60, kind: "transit" }
+  { label: "車程 60m", name: "接駁車程", minutes: 60, kind: "transit" },
+  { label: "車程 120m", name: "接駁車程", minutes: 120, kind: "transit" },
+  { label: "車程 180m", name: "接駁車程", minutes: 180, kind: "transit" }
 ];
 
 const ALL_ROUTE_NAMES = Object.keys(SunriverImages);
@@ -996,11 +1528,32 @@ function isTrailheadNode(node) {
   return false;
 }
 
+/**
+ * 建立最前面一天（D0 或 D1）預設空出的第 1 列「出發地點」自填欄位
+ */
+function createBlankOriginRow() {
+  return {
+    id: createId("row"),
+    type: "custom",
+    nodeName: "",
+    fromNodeName: "",
+    name: "",
+    ratioId: "",
+    sunriverTime: null,
+    customMinutes: 0,
+    centuple: false,
+    stay: false,
+    kind: "transit",
+    note: "",
+    isInitialOriginPlaceholder: true
+  };
+}
+
 // ===== 核心響應式狀態 =====
 const tripName = ref("百岳縱走行程");
 const startDate = ref("");
 
-const days = ref([createDay("D1", "上山", "06:00", [])]);
+const days = ref([createDay("D1", "上山", "06:00", [createBlankOriginRow()])]);
 const activeDayIndex = ref(0);
 
 // 選點操作區狀態
@@ -1017,7 +1570,8 @@ const newRatioForm = reactive({
   value: 0.8
 });
 
-// 插入其他活動表單
+// 插入其他活動表單與插入位置（尾端／最前）
+const customInsertPosition = ref("end"); // "end" | "start"
 const customForm = ref({
   name: "",
   minutes: 30,
@@ -1032,6 +1586,317 @@ const showImagesModal = ref(false);
 const imagePreviewRoute = ref(ALL_ROUTE_NAMES[0]);
 const failedImageUrls = reactive({});
 
+// 雲端共享紀錄與通知狀態（比照 GPX / TOPO 模式）
+const errorMessage = ref("");
+const toastMessage = ref("");
+let toastTimer = null;
+
+const cloudRecords = ref([]);
+const isCloudLoading = ref(false);
+const crowdSegmentStatsMap = ref({});
+const isHistoryOpen = ref(false);
+const historySearch = ref("");
+const historyFilter = ref("all"); // "all" | "mine"
+const currentCloudRecord = ref(null);
+
+const isSaveModalOpen = ref(false);
+const saveTitle = ref("");
+const saveNote = ref("");
+const saveMode = ref("create"); // "create" | "update"
+const isSavingCloud = ref(false);
+
+// 行程列拖曳排序狀態（支援電腦 HTML5 拖曳與手機觸控拖曳）
+const dragArmedRowId = ref("");
+const draggingState = ref(null); // { dayIdx, rowIdx }
+const dragOverTarget = ref(null); // { dayIdx, rowIdx, position: 'before' | 'after' | 'empty' }
+
+const toastTargetDayId = ref("");
+
+function showToast(message, duration = 3500, targetDayId = "") {
+  toastMessage.value = message;
+  toastTargetDayId.value = targetDayId;
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+  }
+  toastTimer = setTimeout(() => {
+    toastMessage.value = "";
+    toastTargetDayId.value = "";
+    toastTimer = null;
+  }, duration);
+}
+
+function clearToast() {
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  toastMessage.value = "";
+  toastTargetDayId.value = "";
+}
+
+function scrollToDayCard(dayId) {
+  const el = document.querySelector(`[data-day-card-id="${dayId}"]`);
+  if (el) {
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  clearToast();
+}
+
+async function parseJsonSafe(res) {
+  const text = await res.text();
+  if (!text) {
+    throw new Error(`伺服器無回應（HTTP ${res.status}）`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`伺服器回傳格式錯誤（HTTP ${res.status}）`);
+  }
+}
+
+const filteredCloudRecords = computed(() => {
+  const kw = historySearch.value.trim().toLowerCase();
+  return cloudRecords.value.filter((rec) => {
+    if (historyFilter.value === "mine" && !rec.is_mine) return false;
+    if (!kw) return true;
+    const peaksText = Array.isArray(rec.centuples)
+      ? rec.centuples.join(" ").toLowerCase()
+      : "";
+    return (
+      (rec.title || "").toLowerCase().includes(kw) ||
+      (rec.note || "").toLowerCase().includes(kw) ||
+      (rec.author_name || "").toLowerCase().includes(kw) ||
+      peaksText.includes(kw)
+    );
+  });
+});
+
+async function fetchCloudRecords() {
+  isCloudLoading.value = true;
+  try {
+    const res = await fetch("/api/sunriver/records", {
+      credentials: "same-origin"
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "無法載入雲端行程紀錄");
+    }
+    cloudRecords.value = data.records || [];
+  } catch (err) {
+    errorMessage.value = err.message || "載入雲端行程紀錄失敗";
+  } finally {
+    isCloudLoading.value = false;
+  }
+}
+
+function openHistoryDrawer() {
+  isHistoryOpen.value = true;
+  fetchCloudRecords();
+}
+
+function normalizeDaysList(rawDays, oldGlobalHeavy = 1.0, oldGlobalLight = 1.0) {
+  return rawDays.map((d, idx) => {
+    if (Array.isArray(d.ratios) && d.ratios.length > 0) {
+      return {
+        ...d,
+        id: d.id || createId("day"),
+        dayLabel: d.dayLabel || `D${idx + 1}`,
+        sectionLabel: d.sectionLabel || "上山",
+        startTime: d.startTime || "06:00",
+        rows: Array.isArray(d.rows)
+          ? d.rows.map((r) => ({ ...r, id: r.id || createId("row") }))
+          : []
+      };
+    }
+
+    const heavyId = createId("rt");
+    const lightId = createId("rt");
+    const hVal =
+      Number(d.heavyRatio) > 0 ? Number(d.heavyRatio) : oldGlobalHeavy;
+    const lVal =
+      Number(d.lightRatio) > 0 ? Number(d.lightRatio) : oldGlobalLight;
+
+    return {
+      id: d.id || createId("day"),
+      dayLabel: d.dayLabel || `D${idx + 1}`,
+      sectionLabel: d.sectionLabel || "上山",
+      startTime: d.startTime || "06:00",
+      ratios: [
+        { id: heavyId, label: "重裝", value: hVal },
+        { id: lightId, label: "輕裝", value: lVal }
+      ],
+      rows: (d.rows || []).map((r) => ({
+        ...r,
+        id: r.id || createId("row"),
+        ratioId: r.packMode === "light" ? lightId : heavyId
+      }))
+    };
+  });
+}
+
+async function loadCloudRecord(recordId) {
+  errorMessage.value = "";
+  clearToast();
+  isCloudLoading.value = true;
+
+  try {
+    const res = await fetch(
+      `/api/sunriver/records/${encodeURIComponent(recordId)}`,
+      { credentials: "same-origin" }
+    );
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.ok || !data.record) {
+      throw new Error(data.error || "載入雲端行程紀錄失敗");
+    }
+
+    const rec = data.record;
+    tripName.value = rec.title || "百岳縱走行程";
+    startDate.value = rec.start_date || "";
+
+    if (Array.isArray(rec.days) && rec.days.length > 0) {
+      days.value = normalizeDaysList(rec.days);
+    } else {
+      days.value = [createDay("D1", "上山", "06:00", [])];
+    }
+
+    activeDayIndex.value = 0;
+    isPickingStart.value = false;
+    syncAutoStartRows();
+    syncImagePreviewRouteFromTrip();
+    currentCloudRecord.value = {
+      id: rec.id,
+      user_id: rec.user_id,
+      title: rec.title,
+      note: rec.note || "",
+      start_date: rec.start_date || "",
+      author_name: rec.author_name,
+      can_edit: Boolean(rec.can_edit),
+      is_mine: Boolean(rec.is_mine),
+      updated_at: rec.updated_at || rec.created_at || ""
+    };
+
+    isHistoryOpen.value = false;
+    showToast(`已載入雲端行程「${rec.title}」（上傳者：${rec.author_name}）`);
+  } catch (err) {
+    errorMessage.value = err.message || "載入雲端行程紀錄失敗";
+  } finally {
+    isCloudLoading.value = false;
+  }
+}
+
+async function deleteCloudRecord(rec) {
+  if (!confirm(`確定要永久刪除雲端行程「${rec.title}」嗎？（無法復原）`)) {
+    return;
+  }
+
+  errorMessage.value = "";
+  try {
+    const res = await fetch(
+      `/api/sunriver/records/${encodeURIComponent(rec.id)}`,
+      {
+        method: "DELETE",
+        credentials: "same-origin"
+      }
+    );
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "刪除失敗");
+    }
+    if (currentCloudRecord.value?.id === rec.id) {
+      currentCloudRecord.value = null;
+    }
+    await fetchCloudRecords();
+    showToast(`已刪除雲端行程「${rec.title}」`);
+  } catch (err) {
+    errorMessage.value = err.message || "刪除失敗";
+  }
+}
+
+function openSaveCloudModal() {
+  saveTitle.value =
+    tripName.value.trim() || currentCloudRecord.value?.title || "";
+  saveNote.value = currentCloudRecord.value?.note || "";
+  saveMode.value = currentCloudRecord.value?.can_edit ? "update" : "create";
+  isSaveModalOpen.value = true;
+}
+
+async function submitCloudSave() {
+  const trimmedTitle = saveTitle.value.trim();
+  const trimmedNote = saveNote.value.trim();
+
+  if (!trimmedTitle) {
+    alert("請輸入行程名稱");
+    return;
+  }
+
+  const isUpdate =
+    saveMode.value === "update" && Boolean(currentCloudRecord.value?.can_edit);
+
+  errorMessage.value = "";
+  clearToast();
+  isSavingCloud.value = true;
+
+  try {
+    const endpoint = isUpdate
+      ? `/api/sunriver/records/${encodeURIComponent(currentCloudRecord.value.id)}`
+      : "/api/sunriver/records";
+    const method = isUpdate ? "PUT" : "POST";
+
+    const res = await fetch(endpoint, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({
+        title: trimmedTitle,
+        note: trimmedNote,
+        start_date: startDate.value || "",
+        days: days.value
+      })
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "雲端儲存失敗");
+    }
+
+    tripName.value = trimmedTitle;
+    currentCloudRecord.value = data.record;
+    isSaveModalOpen.value = false;
+
+    await fetchCloudRecords();
+    showToast(
+      isUpdate
+        ? `已覆蓋更新雲端行程「${trimmedTitle}」`
+        : `已上傳新雲端行程「${trimmedTitle}」`
+    );
+  } catch (err) {
+    errorMessage.value = err.message || "儲存到雲端時發生錯誤";
+  } finally {
+    isSavingCloud.value = false;
+  }
+}
+
+function startNewPlan() {
+  const confirmText = currentCloudRecord.value
+    ? `確定要關閉「${currentCloudRecord.value.title}」並開啟一份全新的空白行程嗎？（未儲存的修改將會清除）`
+    : "確定要清空目前行程並開啟一份全新的空白行程嗎？（未儲存的修改將會清除）";
+
+  if (!confirm(confirmText)) {
+    return;
+  }
+
+  errorMessage.value = "";
+  clearToast();
+  currentCloudRecord.value = null;
+  isHistoryOpen.value = false;
+  tripName.value = "百岳縱走行程";
+  startDate.value = "";
+  days.value = [createDay("D1", "上山", "06:00", [createBlankOriginRow()])];
+  activeDayIndex.value = 0;
+  isPickingStart.value = false;
+  clearSunriverDraft();
+  showToast("已開啟全新的空白行程");
+}
+
 // 切換路線篩選時，同步步程圖預覽的預設路線
 watch(selectedRouteFilter, (val) => {
   if (val && val !== "ALL" && SunriverImages[val]) {
@@ -1039,10 +1904,11 @@ watch(selectedRouteFilter, (val) => {
   }
 });
 
-// 切換編輯天數時，自動將「點擊加入時預設倍率」重設為該天的第一個倍率
+// 切換編輯天數時，自動重設該日預設倍率並退出手動重選起點模式（若有前日終點會直接進入接龍模式）
 watch(activeDayIndex, () => {
   const firstRatio = activeDay.value?.ratios?.[0];
   selectedNextRatioId.value = firstRatio ? firstRatio.id : "";
+  isPickingStart.value = false;
 });
 
 const hasDayZero = computed(() => days.value.some((d) => d.dayLabel === "D0"));
@@ -1093,9 +1959,117 @@ const lastTrailRowInActiveDay = computed(() => {
   return null;
 });
 
-const currentTrailNode = computed(
+const activeDayTrailNode = computed(
   () => lastTrailRowInActiveDay.value?.nodeName || ""
 );
+
+/**
+ * 尋找目前編輯日之前最近一天最後停留的步道節點（用於延續前一日進度）
+ */
+function findLastTrailNodeBefore(dayIdx) {
+  for (let i = dayIdx - 1; i >= 0; i--) {
+    const day = days.value[i];
+    const rows = day?.rows || [];
+    for (let j = rows.length - 1; j >= 0; j--) {
+      if (rows[j].nodeName) {
+        return {
+          dayLabel: day.dayLabel,
+          nodeName: rows[j].nodeName
+        };
+      }
+    }
+  }
+  return null;
+}
+
+const previousDayTrailInfo = computed(() =>
+  findLastTrailNodeBefore(activeDayIndex.value)
+);
+
+// 目前接龍基準點：優先使用本日最後步道節點，若本日尚未加入步道則直接預設延續前一日終點
+const currentTrailNode = computed(
+  () => activeDayTrailNode.value || previousDayTrailInfo.value?.nodeName || ""
+);
+
+/**
+ * 建立一筆「起點」列物件
+ */
+function createStartRow(nodeName, ratioId, autoSyncedFromPrev = false, driveMinutes = "") {
+  const info = SunriverMap[nodeName];
+  return {
+    id: createId("row"),
+    type: "start",
+    nodeName,
+    fromNodeName: "",
+    name: nodeName,
+    ratioId,
+    sunriverTime: null,
+    customMinutes: driveMinutes,
+    centuple: Boolean(info?.centuple),
+    stay: Boolean(info?.stay),
+    kind: "trail",
+    note: "",
+    autoSyncedFromPrev
+  };
+}
+
+/**
+ * 自動同步每一天（D2、D3...）的起點列：預設等於前一天的結束地點
+ * 若前一日終點變更，且隔日尚未開始排入其他行程，亦自動同步更新隔日起點
+ */
+function syncAutoStartRows() {
+  for (let i = 1; i < days.value.length; i++) {
+    const day = days.value[i];
+    if (!day || day.dayLabel === "D0" || day.skipAutoStart) continue;
+    const prevDay = days.value[i - 1];
+    if (!prevDay || prevDay.dayLabel === "D0") continue;
+
+    let prevTrailName = "";
+    for (let j = prevDay.rows.length - 1; j >= 0; j--) {
+      if (prevDay.rows[j].nodeName) {
+        prevTrailName = prevDay.rows[j].nodeName;
+        break;
+      }
+    }
+    if (!prevTrailName) continue;
+
+    const fallbackRatioId = day.ratios?.[0]?.id || "";
+    if (day.rows.length === 0) {
+      day.rows.push(createStartRow(prevTrailName, fallbackRatioId, true));
+    } else if (
+      day.rows.length === 1 &&
+      day.rows[0].type === "start" &&
+      day.rows[0].autoSyncedFromPrev &&
+      day.rows[0].nodeName !== prevTrailName
+    ) {
+      day.rows.splice(
+        0,
+        1,
+        createStartRow(prevTrailName, fallbackRatioId, true)
+      );
+    }
+  }
+}
+
+// 監聽各天結束節點與列數變化，即時維持「隔日起點＝前日終點」
+const daysEndSignature = computed(() =>
+  days.value
+    .map((d) => {
+      let lastNode = "";
+      for (let j = d.rows.length - 1; j >= 0; j--) {
+        if (d.rows[j].nodeName) {
+          lastNode = d.rows[j].nodeName;
+          break;
+        }
+      }
+      return `${d.id}:${d.dayLabel}:${d.rows.length}:${lastNode}:${d.skipAutoStart ? 1 : 0}`;
+    })
+    .join("|")
+);
+
+watch(daysEndSignature, () => {
+  syncAutoStartRows();
+});
 
 /**
  * 篩選可供選擇的起點節點清單
@@ -1120,39 +2094,80 @@ const filteredStartNodes = computed(() => {
 });
 
 /**
- * 取得目前節點「下一步可前往的連接節點」清單（僅提供正常上河分鐘數）
+ * 收集從行程起點至目前編輯日的連續步道足跡（自動合併跨日同點起點），
+ * 供下一步節點依行進方向自動排序（新節點優先、剛走過來的上一站排最後）
+ */
+const trailHistoryUntilActiveDay = computed(() => {
+  const history = [];
+  const limit = Math.min(activeDayIndex.value, days.value.length - 1);
+  for (let i = 0; i <= limit; i++) {
+    const rows = days.value[i]?.rows || [];
+    rows.forEach((row) => {
+      if (row.nodeName && history[history.length - 1] !== row.nodeName) {
+        history.push(row.nodeName);
+      }
+    });
+  }
+  return history;
+});
+
+/**
+ * 取得目前節點「下一步可前往的連接節點」清單（僅提供正常上河分鐘數），
+ * 並依目前行進方向自動排序：未走過的新節點 > 曾經過的回程節點 > 剛走過來的上一站
  */
 const nextNodeOptions = computed(() => {
   const curName = currentTrailNode.value;
   if (!curName) return [];
 
+  const history = trailHistoryUntilActiveDay.value;
+  const visitedSet = new Set(history);
+  const immediatePrevNode =
+    history.length >= 2 && history[history.length - 1] === curName
+      ? history[history.length - 2]
+      : "";
+
   const node = SunriverMap[curName];
   if (node && Array.isArray(node.next)) {
     return node.next
       .filter((edge) => edge.time > 0)
-      .map((edge) => {
+      .map((edge, origIdx) => {
         const targetInfo = SunriverMap[edge.name];
+        const isImmediatePrev = Boolean(
+          immediatePrevNode && edge.name === immediatePrevNode
+        );
+        const isVisited = visitedSet.has(edge.name);
+        const sortRank = isImmediatePrev ? 2 : isVisited ? 1 : 0;
+        const crowdStat = crowdSegmentStatsMap.value[`${curName}__${edge.name}`] || null;
         return {
           name: edge.name,
           time: edge.time,
           centuple: Boolean(targetInfo?.centuple),
           stay: Boolean(targetInfo?.stay),
-          isReturnFallback: false
+          isReturnFallback: false,
+          isImmediatePrev,
+          sortRank,
+          origIdx,
+          crowdStat
         };
-      });
+      })
+      .sort((a, b) => a.sortRank - b.sortRank || a.origIdx - b.origIdx);
   }
 
   // 防呆：若目標在資料庫無反向定義，提供原路退回前一站
   const prevRow = lastTrailRowInActiveDay.value;
   if (prevRow?.fromNodeName) {
     const prevInfo = SunriverMap[prevRow.fromNodeName];
+    const crowdStat =
+      crowdSegmentStatsMap.value[`${curName}__${prevRow.fromNodeName}`] || null;
     return [
       {
         name: prevRow.fromNodeName,
         time: Number(prevRow.sunriverTime) || 0,
         centuple: Boolean(prevInfo?.centuple),
         stay: Boolean(prevInfo?.stay),
-        isReturnFallback: true
+        isReturnFallback: true,
+        isImmediatePrev: false,
+        crowdStat
       }
     ];
   }
@@ -1178,7 +2193,7 @@ const computedDays = computed(() => {
     let otherMins = 0;
 
     const computedRows = day.rows.map((row, rIdx) => {
-      let effectiveMinutes = 0;
+      let effectiveMinutes;
 
       if (row.type === "trail") {
         const sr = Math.max(0, Number(row.sunriverTime) || 0);
@@ -1227,6 +2242,10 @@ const computedDays = computed(() => {
 const tripStats = computed(() => {
   let totalSunriver = 0;
   let totalWalking = 0;
+  let matchedCrowdLegs = 0;
+  let crowdDistanceKm = 0;
+  let crowdAscentM = 0;
+  let crowdDescentM = 0;
   const centupleSet = new Set();
 
   computedDays.value.forEach((day) => {
@@ -1236,12 +2255,25 @@ const tripStats = computed(() => {
       if (row.centuple && row.name) {
         centupleSet.add(row.name);
       }
+      if (row.type === "trail" && row.fromNodeName && row.nodeName) {
+        const stat = crowdSegmentStatsMap.value[`${row.fromNodeName}__${row.nodeName}`];
+        if (stat) {
+          matchedCrowdLegs += 1;
+          crowdDistanceKm += Number(stat.median_distance_km) || 0;
+          crowdAscentM += Number(stat.median_ascent_m) || 0;
+          crowdDescentM += Number(stat.median_descent_m) || 0;
+        }
+      }
     });
   });
 
   return {
     totalSunriver,
     totalWalking,
+    matchedCrowdLegs,
+    crowdDistanceKm: Number(crowdDistanceKm.toFixed(1)),
+    crowdAscentM: Math.round(crowdAscentM),
+    crowdDescentM: Math.round(crowdDescentM),
     centuples: Array.from(centupleSet)
   };
 });
@@ -1251,9 +2283,59 @@ const currentRouteImages = computed(
 );
 
 /**
- * 開啟步程／高差圖視窗時重置圖片錯誤紀錄，重新嘗試載入
+ * 依據目前行程中所有步道節點（並參考當前節點）自動推斷最相符的上河路線名稱
+ */
+function detectTripRouteName() {
+  const counts = {};
+  const addRoutesForNode = (nodeName, weight = 1) => {
+    const info = SunriverMap[nodeName];
+    if (!info?.route) return;
+    info.route
+      .split("、")
+      .map((s) => s.trim())
+      .filter((r) => Boolean(SunriverImages[r]))
+      .forEach((r) => {
+        counts[r] = (counts[r] || 0) + weight;
+      });
+  };
+
+  days.value.forEach((day) => {
+    (day.rows || []).forEach((row) => {
+      if (row.nodeName) {
+        addRoutesForNode(row.nodeName, 1);
+      } else if (row.name && SunriverMap[row.name]) {
+        addRoutesForNode(row.name, 1);
+      }
+    });
+  });
+
+  if (currentTrailNode.value) {
+    addRoutesForNode(currentTrailNode.value, 0.5);
+  }
+
+  let bestRoute = "";
+  let bestScore = 0;
+  Object.entries(counts).forEach(([routeName, score]) => {
+    if (score > bestScore) {
+      bestScore = score;
+      bestRoute = routeName;
+    }
+  });
+  return bestRoute;
+}
+
+function syncImagePreviewRouteFromTrip() {
+  const detected = detectTripRouteName();
+  if (detected && SunriverImages[detected]) {
+    imagePreviewRoute.value = detected;
+  }
+}
+
+/**
+ * 開啟步程／高差圖視窗時自動切換至目前行程對應路線，並重置圖片錯誤紀錄
  */
 function openImagesModal() {
+  syncImagePreviewRouteFromTrip();
   Object.keys(failedImageUrls).forEach((k) => {
     delete failedImageUrls[k];
   });
@@ -1329,20 +2411,20 @@ function selectStartNode(nodeName) {
   const day = activeDay.value;
   if (!day) return;
 
-  day.rows.push({
-    id: createId("row"),
-    type: "start",
-    nodeName,
-    fromNodeName: "",
-    name: nodeName,
-    ratioId: activeDefaultRatioId.value,
-    sunriverTime: null,
-    customMinutes: "",
-    centuple: Boolean(info?.centuple),
-    stay: Boolean(info?.stay),
-    kind: "trail",
-    note: ""
-  });
+  day.skipAutoStart = false;
+
+  const startRow = createStartRow(nodeName, activeDefaultRatioId.value, false);
+
+  // 若當天目前只有一列自動同步的起點，直接替換避免出現重複起點列
+  if (
+    day.rows.length === 1 &&
+    day.rows[0].type === "start" &&
+    day.rows[0].autoSyncedFromPrev
+  ) {
+    day.rows.splice(0, 1, startRow);
+  } else {
+    day.rows.push(startRow);
+  }
 
   const firstRoute = (info?.route || "").split("、")[0]?.trim();
   if (firstRoute && SunriverImages[firstRoute]) {
@@ -1350,20 +2432,43 @@ function selectStartNode(nodeName) {
   }
 
   isPickingStart.value = false;
+  showToast(`「${nodeName}」已加入下方 ${day.dayLabel} 時間表`, 2600, day.id);
 }
 
 /**
- * 點擊連接節點，依目前選定的預設倍率加入編輯日並推進步道位置
+ * 點擊連接節點，依目前選定的預設倍率加入編輯日並推進步道位置；
+ * 若本日尚未建立起點且係直接延續前一日終點，會自動先補上起點列再接續下一站
  */
 function appendTrailNode(opt) {
   const day = activeDay.value;
   if (!day) return;
 
+  const fromName = currentTrailNode.value;
+
+  if (!activeDayTrailNode.value && previousDayTrailInfo.value?.nodeName) {
+    const startName = previousDayTrailInfo.value.nodeName;
+    const startInfo = SunriverMap[startName];
+    day.rows.push({
+      id: createId("row"),
+      type: "start",
+      nodeName: startName,
+      fromNodeName: "",
+      name: startName,
+      ratioId: activeDefaultRatioId.value,
+      sunriverTime: null,
+      customMinutes: "",
+      centuple: Boolean(startInfo?.centuple),
+      stay: Boolean(startInfo?.stay),
+      kind: "trail",
+      note: ""
+    });
+  }
+
   day.rows.push({
     id: createId("row"),
     type: "trail",
     nodeName: opt.name,
-    fromNodeName: currentTrailNode.value,
+    fromNodeName: fromName,
     name: opt.name,
     ratioId: activeDefaultRatioId.value,
     sunriverTime: opt.time,
@@ -1373,16 +2478,17 @@ function appendTrailNode(opt) {
     kind: "trail",
     note: ""
   });
+  showToast(`「${opt.name}」已加入下方 ${day.dayLabel} 時間表`, 2600, day.id);
 }
 
 /**
- * 插入「其他」自訂活動（休息、午餐、拍照、車程），不改變目前步道接龍位置
+ * 插入「其他」自訂活動（休息、午餐、拍照、車程）至目前編輯天數，可選加在尾端或最前，不改變目前步道接龍位置
  */
 function appendCustomActivity(name, minutes, kind = "rest", note = "") {
   const day = activeDay.value;
   if (!day || !name.trim()) return;
 
-  day.rows.push({
+  const newRow = {
     id: createId("row"),
     type: "custom",
     nodeName: "",
@@ -1395,7 +2501,14 @@ function appendCustomActivity(name, minutes, kind = "rest", note = "") {
     stay: false,
     kind,
     note: note.trim()
-  });
+  };
+
+  if (customInsertPosition.value === "start") {
+    day.rows.unshift(newRow);
+  } else {
+    day.rows.push(newRow);
+  }
+  showToast(`「${newRow.name}」已加入下方 ${day.dayLabel} 時間表`, 2600, day.id);
 }
 
 /**
@@ -1459,6 +2572,7 @@ function campAndStartNextDay() {
   days.value.push(newDay);
   activeDayIndex.value = days.value.length - 1;
   isPickingStart.value = false;
+  showToast(`已在「${stayNode}」紮營並開啟下方 ${newDay.dayLabel} 時間表`, 2600, newDay.id);
 }
 
 /**
@@ -1476,24 +2590,62 @@ function getNextDayLabel() {
 }
 
 /**
- * 在行程最前方插入 D0 前一日交通日
+ * 在行程最前方插入 D0 前一日交通日：預設空出第 1 列出發地欄位，並清掉原 D1 尚未填寫的預設空白出發列
  */
 function addDayZero() {
   if (hasDayZero.value) return;
-  days.value.unshift(createDay("D0", "車程", "18:40", []));
+  const firstDay = days.value[0];
+  if (firstDay?.rows?.length > 0) {
+    const r0 = firstDay.rows[0];
+    if (r0.isInitialOriginPlaceholder && !r0.name?.trim() && !r0.note?.trim()) {
+      firstDay.rows.shift();
+    }
+  }
+  days.value.unshift(createDay("D0", "車程", "18:40", [createBlankOriginRow()]));
   activeDayIndex.value = 0;
 }
 
 /**
- * 在尾端新增一天空白行程
+ * 在尾端新增一天行程：若前一天已有步道終點，自動延續該節點作為隔日起點以便無縫接龍
  */
 function addBlankDay() {
-  days.value.push(createDay(getNextDayLabel(), "上山", "05:30", []));
+  const prevTrail = findLastTrailNodeBefore(days.value.length);
+  const nextLabel = getNextDayLabel();
+  const nextRatios = createDefaultRatios();
+
+  if (prevTrail?.nodeName) {
+    const newDay = createDay(
+      nextLabel,
+      "上山",
+      "05:30",
+      [createStartRow(prevTrail.nodeName, nextRatios[0].id, true)],
+      nextRatios
+    );
+    days.value.push(newDay);
+    activeDayIndex.value = days.value.length - 1;
+    isPickingStart.value = false;
+    showToast(`已新增 ${nextLabel}，並延續「${prevTrail.nodeName}」作為起點`);
+    return;
+  }
+
+  days.value.push(createDay(nextLabel, "上山", "05:30", [], nextRatios));
   activeDayIndex.value = days.value.length - 1;
 }
 
 /**
- * 刪除指定天數並自動重新整理 D1、D2... 編號（保留 D0）
+ * 確保目前最前面一天（D0 或 D1）在未手動移除的前提下，第 1 列保有可自填的出發地點欄位
+ */
+function ensureFirstDayOriginRow() {
+  const firstDay = days.value[0];
+  if (!firstDay || firstDay.skipBlankOrigin) return;
+  if (firstDay.rows.length === 0 || firstDay.rows[0].type !== "custom") {
+    firstDay.rows.unshift(createBlankOriginRow());
+  }
+}
+
+/**
+ * 刪除指定天數並自動重新整理 D1、D2... 編號（保留 D0）；
+ * 若刪除了最前面一天（例如 D0），確保新的第 1 天仍保有第 1 列空白出發欄位
  */
 function removeDay(dIdx) {
   if (days.value.length <= 1) return;
@@ -1507,16 +2659,190 @@ function removeDay(dIdx) {
     }
   });
 
+  if (dIdx === 0) {
+    ensureFirstDayOriginRow();
+  }
+
   if (activeDayIndex.value >= days.value.length) {
     activeDayIndex.value = days.value.length - 1;
   }
 }
 
 /**
- * 刪除指定天數的某一列行程
+ * 刪除指定天數的某一列行程；若手動刪光非首日的起點列或主動刪掉首日空白出發列，暫停自動補回避免干擾
  */
 function removeRow(dIdx, rIdx) {
-  days.value[dIdx]?.rows.splice(rIdx, 1);
+  const day = days.value[dIdx];
+  if (!day) return;
+  const [removed] = day.rows.splice(rIdx, 1);
+  if (dIdx === 0 && removed?.isInitialOriginPlaceholder) {
+    day.skipBlankOrigin = true;
+  }
+  if (dIdx > 0 && day.rows.length === 0) {
+    day.skipAutoStart = true;
+  }
+}
+
+/**
+ * 單列上移或下移一步（供按鈕快速微調順序）
+ */
+function moveRowStep(dIdx, rIdx, delta) {
+  const rows = days.value[dIdx]?.rows;
+  if (!rows) return;
+  const targetIdx = rIdx + delta;
+  if (targetIdx < 0 || targetIdx >= rows.length) return;
+  const [moved] = rows.splice(rIdx, 1);
+  rows.splice(targetIdx, 0, moved);
+}
+
+/**
+ * 一鍵將指定列移到該日最上方（第 1 列）
+ */
+function moveRowToTop(dIdx, rIdx) {
+  const rows = days.value[dIdx]?.rows;
+  if (!rows || rIdx <= 0 || rIdx >= rows.length) return;
+  const [moved] = rows.splice(rIdx, 1);
+  rows.unshift(moved);
+}
+
+/**
+ * 將行程列搬移至同日或跨日的指定插入位置，跨日時自動補齊有效倍率 ID
+ */
+function moveRowBetweenDays(fromDayIdx, fromRowIdx, toDayIdx, insertIdx) {
+  const fromDay = days.value[fromDayIdx];
+  const toDay = days.value[toDayIdx];
+  if (!fromDay || !toDay) return;
+  if (fromRowIdx < 0 || fromRowIdx >= fromDay.rows.length) return;
+
+  let adjustedIdx = Math.max(0, Math.min(insertIdx, toDay.rows.length));
+  if (fromDayIdx === toDayIdx) {
+    if (adjustedIdx === fromRowIdx || adjustedIdx === fromRowIdx + 1) return;
+    const [moved] = fromDay.rows.splice(fromRowIdx, 1);
+    if (fromRowIdx < adjustedIdx) {
+      adjustedIdx -= 1;
+    }
+    fromDay.rows.splice(adjustedIdx, 0, moved);
+    return;
+  }
+
+  const [moved] = fromDay.rows.splice(fromRowIdx, 1);
+  if (moved.type === "trail") {
+    const hasRatio = (toDay.ratios || []).some((r) => r.id === moved.ratioId);
+    if (!hasRatio && toDay.ratios?.[0]) {
+      moved.ratioId = toDay.ratios[0].id;
+    }
+  }
+  toDay.rows.splice(adjustedIdx, 0, moved);
+  activeDayIndex.value = toDayIdx;
+}
+
+function isDropTarget(dayIdx, rowIdx, position) {
+  return (
+    dragOverTarget.value?.dayIdx === dayIdx &&
+    dragOverTarget.value?.rowIdx === rowIdx &&
+    dragOverTarget.value?.position === position
+  );
+}
+
+function isEmptyDayDropTarget(dayIdx) {
+  return (
+    dragOverTarget.value?.dayIdx === dayIdx &&
+    dragOverTarget.value?.position === "empty"
+  );
+}
+
+function onRowDragStart(dayIdx, rowIdx, event) {
+  draggingState.value = { dayIdx, rowIdx };
+  dragOverTarget.value = null;
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", `${dayIdx}:${rowIdx}`);
+  }
+}
+
+function onRowDragOver(dayIdx, rowIdx, event) {
+  if (!draggingState.value) return;
+  const tr = event.currentTarget;
+  const rect = tr.getBoundingClientRect();
+  const position = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+  dragOverTarget.value = { dayIdx, rowIdx, position };
+}
+
+function onEmptyDayDragOver(dayIdx) {
+  if (!draggingState.value) return;
+  dragOverTarget.value = { dayIdx, rowIdx: 0, position: "empty" };
+}
+
+function commitDragDrop() {
+  if (!draggingState.value || !dragOverTarget.value) {
+    draggingState.value = null;
+    dragOverTarget.value = null;
+    dragArmedRowId.value = "";
+    return;
+  }
+  const { dayIdx: fromDay, rowIdx: fromRow } = draggingState.value;
+  const { dayIdx: toDay, rowIdx: toRow, position } = dragOverTarget.value;
+  const insertIdx =
+    position === "empty" ? 0 : position === "after" ? toRow + 1 : toRow;
+  moveRowBetweenDays(fromDay, fromRow, toDay, insertIdx);
+  draggingState.value = null;
+  dragOverTarget.value = null;
+  dragArmedRowId.value = "";
+}
+
+function onRowDrop(dayIdx, rowIdx) {
+  if (!draggingState.value) return;
+  if (!dragOverTarget.value) {
+    dragOverTarget.value = { dayIdx, rowIdx, position: "before" };
+  }
+  commitDragDrop();
+}
+
+function onDropToEmptyDay(dayIdx) {
+  if (!draggingState.value) return;
+  dragOverTarget.value = { dayIdx, rowIdx: 0, position: "empty" };
+  commitDragDrop();
+}
+
+function onRowDragEnd() {
+  draggingState.value = null;
+  dragOverTarget.value = null;
+  dragArmedRowId.value = "";
+}
+
+// 手機觸控拖曳支援（透過拖曳手把 touchstart/touchmove/touchend）
+function onTouchDragStart(dayIdx, rowIdx) {
+  draggingState.value = { dayIdx, rowIdx };
+  dragOverTarget.value = null;
+}
+
+function onTouchDragMove(event) {
+  if (!draggingState.value) return;
+  const touch = event.touches?.[0];
+  if (!touch) return;
+  const el = document.elementFromPoint(touch.clientX, touch.clientY);
+  if (!el) return;
+
+  const targetRow = el.closest("tr[data-day-idx]");
+  if (targetRow) {
+    const dayIdx = Number(targetRow.dataset.dayIdx);
+    const rowIdx = Number(targetRow.dataset.rowIdx);
+    const rect = targetRow.getBoundingClientRect();
+    const position =
+      touch.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    dragOverTarget.value = { dayIdx, rowIdx, position };
+    return;
+  }
+
+  const emptyRow = el.closest("tr[data-empty-day-idx]");
+  if (emptyRow) {
+    const dayIdx = Number(emptyRow.dataset.emptyDayIdx);
+    dragOverTarget.value = { dayIdx, rowIdx: 0, position: "empty" };
+  }
+}
+
+function onTouchDragEnd() {
+  commitDragDrop();
 }
 
 /**
@@ -1624,67 +2950,180 @@ function handleImportJson(event) {
 
       tripName.value = parsed.tripName || "百岳縱走行程";
       startDate.value = parsed.startDate || "";
+      currentCloudRecord.value = null;
 
       const oldGlobalHeavy = Number(parsed.globalHeavyRatio) || 1.0;
       const oldGlobalLight = Number(parsed.globalLightRatio) || 1.0;
 
-      days.value = parsed.days.map((d) => {
-        if (Array.isArray(d.ratios) && d.ratios.length > 0) {
-          return {
-            ...d,
-            id: d.id || createId("day")
-          };
-        }
-
-        const heavyId = createId("rt");
-        const lightId = createId("rt");
-        const hVal =
-          Number(d.heavyRatio) > 0 ? Number(d.heavyRatio) : oldGlobalHeavy;
-        const lVal =
-          Number(d.lightRatio) > 0 ? Number(d.lightRatio) : oldGlobalLight;
-
-        return {
-          id: d.id || createId("day"),
-          dayLabel: d.dayLabel || "D1",
-          sectionLabel: d.sectionLabel || "上山",
-          startTime: d.startTime || "06:00",
-          ratios: [
-            { id: heavyId, label: "重裝", value: hVal },
-            { id: lightId, label: "輕裝", value: lVal }
-          ],
-          rows: (d.rows || []).map((r) => ({
-            ...r,
-            ratioId: r.packMode === "light" ? lightId : heavyId
-          }))
-        };
-      });
+      days.value = normalizeDaysList(parsed.days, oldGlobalHeavy, oldGlobalLight);
 
       activeDayIndex.value = 0;
       isPickingStart.value = false;
+      syncAutoStartRows();
+      syncImagePreviewRouteFromTrip();
+      showToast(`已讀取本機專案檔「${file.name}」`);
     } catch {
-      // 格式不符時維持現有資料
+      errorMessage.value = "讀取 .json 失敗，請確認檔案格式是否正確";
     } finally {
       event.target.value = "";
     }
   };
   reader.readAsText(file);
 }
+
+async function fetchCrowdSegmentStats() {
+  try {
+    const res = await fetch("/api/segments/stats");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data?.ok || !Array.isArray(data.segments)) return;
+    const map = {};
+    for (const seg of data.segments) {
+      if (!seg.from_sunriver_name || !seg.to_sunriver_name) continue;
+      const key = `${seg.from_sunriver_name}__${seg.to_sunriver_name}`;
+      if (!map[key] || seg.sample_count > map[key].sample_count) {
+        map[key] = seg;
+      }
+    }
+    crowdSegmentStatsMap.value = map;
+  } catch {
+    // 靜默失敗，不影響原本上河排程功能
+  }
+}
+
+const SUNRIVER_DRAFT_KEY = "canyon_crest_sunriver_draft_v1";
+let isSunriverDraftReady = false;
+
+function clearSunriverDraft() {
+  try {
+    localStorage.removeItem(SUNRIVER_DRAFT_KEY);
+  } catch {
+    // 忽略瀏覽器儲存限制
+  }
+}
+
+function saveSunriverDraft() {
+  if (!isSunriverDraftReady) return;
+  try {
+    localStorage.setItem(
+      SUNRIVER_DRAFT_KEY,
+      JSON.stringify({
+        tripName: tripName.value,
+        startDate: startDate.value,
+        days: days.value,
+        activeDayIndex: activeDayIndex.value,
+        currentCloudRecord: currentCloudRecord.value
+      })
+    );
+  } catch {
+    // 忽略儲存空間滿或無痕模式限制
+  }
+}
+
+function restoreSunriverDraft() {
+  try {
+    const raw = localStorage.getItem(SUNRIVER_DRAFT_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed.days) || parsed.days.length === 0) return;
+
+    tripName.value = parsed.tripName || "百岳縱走行程";
+    startDate.value = parsed.startDate || "";
+    days.value = normalizeDaysList(parsed.days);
+    const savedIdx = Number(parsed.activeDayIndex);
+    activeDayIndex.value =
+      Number.isInteger(savedIdx) && savedIdx >= 0 && savedIdx < days.value.length
+        ? savedIdx
+        : 0;
+    currentCloudRecord.value =
+      parsed.currentCloudRecord && parsed.currentCloudRecord.id
+        ? parsed.currentCloudRecord
+        : null;
+    syncAutoStartRows();
+    syncImagePreviewRouteFromTrip();
+  } catch {
+    // 忽略損壞的草稿資料
+  }
+}
+
+watch(
+  [tripName, startDate, days, activeDayIndex, currentCloudRecord],
+  () => {
+    saveSunriverDraft();
+  },
+  { deep: true }
+);
+
+onMounted(() => {
+  restoreSunriverDraft();
+  isSunriverDraftReady = true;
+  fetchCloudRecords();
+  fetchCrowdSegmentStats();
+});
+
+onBeforeUnmount(() => {
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+  }
+});
 </script>
 
 <style scoped>
 .planner-page {
+  width: 100%;
   max-width: 1240px;
   margin: 0 auto;
   padding: 20px 84px 56px 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 
 .planner-header {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.planner-header-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cloud-active-badge {
+  background-color: #eef2ff;
+  color: #4338ca;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.btn-header-new {
+  background-color: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #86efac;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.btn-header-new:hover {
+  background-color: #dcfce7;
+}
+
+.error-banner {
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  padding: 12px 16px;
+  border-radius: 8px;
+  font-size: 0.9rem;
 }
 
 .page-title {
@@ -1748,6 +3187,8 @@ function handleImportJson(event) {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* 行程名稱與日期上下換行排列 */
@@ -1755,12 +3196,14 @@ function handleImportJson(event) {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 .field-item {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
 }
 
 .field-label {
@@ -1771,6 +3214,9 @@ function handleImportJson(event) {
 
 .text-input,
 .select-input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 7px 10px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
@@ -1789,67 +3235,110 @@ function handleImportJson(event) {
   max-width: 240px;
 }
 
-/* ===== 階段式選點操作台 ===== */
+/* ===== 階段式選點操作台（上方天數切換列） ===== */
 .builder-top-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.builder-day-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #f1f5f9;
+  gap: 8px;
+}
+
+.builder-banner-guide {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #64748b;
 }
 
 .active-day-switcher {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-}
-
-.builder-badge {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: #64748b;
-  margin-right: 4px;
+  gap: 7px;
 }
 
 .day-tab-btn {
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background-color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 13px;
+  border-radius: 9px;
+  border: 1px solid #bae6fd;
+  background-color: #ffffff;
   color: #334155;
-  font-size: 0.84rem;
-  font-weight: 600;
+  font-size: 0.85rem;
+  font-weight: 700;
   cursor: pointer;
+  transition:
+    background-color 0.14s,
+    border-color 0.14s,
+    box-shadow 0.14s,
+    transform 0.1s;
+}
+
+.day-tab-btn:hover:not(.active) {
+  border-color: #0284c7;
+  background-color: #f8fafc;
+  color: #0369a1;
 }
 
 .day-tab-btn.active {
   background-color: #0284c7;
-  border-color: #0284c7;
+  border-color: #0369a1;
   color: #ffffff;
+  box-shadow: 0 3px 10px rgba(2, 132, 199, 0.28);
+}
+
+.day-active-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #fde047;
+  flex-shrink: 0;
 }
 
 .tab-date {
   font-size: 0.74rem;
-  opacity: 0.85;
-  margin-left: 3px;
+  opacity: 0.88;
+}
+
+.tab-section {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: rgba(15, 23, 42, 0.07);
+}
+
+.day-tab-btn.active .tab-section {
+  background-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
 }
 
 .btn-add-day-lite {
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px dashed #94a3b8;
-  background-color: #ffffff;
-  color: #475569;
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1px dashed #38bdf8;
+  background-color: rgba(255, 255, 255, 0.78);
+  color: #0369a1;
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
 .btn-add-day-lite:hover {
-  background-color: #f1f5f9;
+  background-color: #ffffff;
+  border-color: #0284c7;
 }
 
 .btn-camp-next {
@@ -1869,8 +3358,9 @@ function handleImportJson(event) {
 
 .builder-columns {
   display: grid;
-  grid-template-columns: 1.55fr 1fr;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   gap: 16px;
+  min-width: 0;
 }
 
 .builder-box {
@@ -1881,6 +3371,8 @@ function handleImportJson(event) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .box-header {
@@ -1891,10 +3383,30 @@ function handleImportJson(event) {
   gap: 8px;
 }
 
+.box-title-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .box-title {
   margin: 0;
   font-size: 0.96rem;
   color: #0f172a;
+}
+
+.box-day-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background-color: #e0f2fe;
+  border: 1px solid #7dd3fc;
+  color: #0369a1;
+  font-size: 0.75rem;
+  font-weight: 800;
+  white-space: nowrap;
 }
 
 .step-controls {
@@ -1959,16 +3471,31 @@ function handleImportJson(event) {
   transform: translateX(-50%) translateY(0);
 }
 
+.start-picker-area,
+.next-nodes-area {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
 .filter-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.filter-row .select-input {
+  width: auto;
+  max-width: 100%;
 }
 
 .search-input {
   flex: 1;
-  min-width: 150px;
+  min-width: 140px;
 }
 
 .checkbox-label {
@@ -1982,9 +3509,12 @@ function handleImportJson(event) {
 
 .node-chips-scroll {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(165px, 100%), 1fr));
+  align-content: start;
   gap: 8px;
-  max-height: 220px;
+  flex: 1;
+  min-height: 260px;
+  max-height: 360px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -2042,40 +3572,21 @@ function handleImportJson(event) {
   cursor: pointer;
 }
 
-.pack-toggle-btn.tone-orange.active {
-  background-color: #ffedd5;
-  border-color: #f97316;
-  color: #c2410c;
-}
-
-.pack-toggle-btn.tone-yellow.active {
-  background-color: #fef9c3;
-  border-color: #eab308;
-  color: #a16207;
-}
-
-.pack-toggle-btn.tone-blue.active {
+.pack-toggle-btn.tone-orange.active,
+.pack-toggle-btn.tone-yellow.active,
+.pack-toggle-btn.tone-blue.active,
+.pack-toggle-btn.tone-green.active,
+.pack-toggle-btn.tone-purple.active {
   background-color: #e0f2fe;
   border-color: #0284c7;
   color: #0369a1;
 }
 
-.pack-toggle-btn.tone-green.active {
-  background-color: #dcfce7;
-  border-color: #16a34a;
-  color: #15803d;
-}
-
-.pack-toggle-btn.tone-purple.active {
-  background-color: #f3e8ff;
-  border-color: #9333ea;
-  color: #7e22ce;
-}
-
 .next-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(175px, 100%), 1fr));
   gap: 10px;
+  min-width: 0;
 }
 
 .next-node-card {
@@ -2097,6 +3608,18 @@ function handleImportJson(event) {
   border-color: #0284c7;
   background-color: #f0f9ff;
   transform: translateY(-1px);
+}
+
+.next-node-card.is-prev-step {
+  border-color: #e2e8f0;
+  background-color: #f8fafc;
+  opacity: 0.85;
+}
+
+.next-node-card.is-prev-step:hover {
+  opacity: 1;
+  border-color: #94a3b8;
+  background-color: #f1f5f9;
 }
 
 .next-card-top {
@@ -2123,13 +3646,35 @@ function handleImportJson(event) {
   color: #475569;
 }
 
+.next-card-crowd {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #0369a1;
+  background-color: #f0f9ff;
+  border: 1px solid #e0f2fe;
+  border-radius: 6px;
+  padding: 2px 6px;
+  line-height: 1.35;
+}
+
+.stat-crowd-sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #0369a1;
+}
+
 .tag-centuple {
   background-color: #dcfce7;
   color: #15803d;
   font-size: 0.7rem;
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.35;
 }
 
 .tag-stay {
@@ -2137,8 +3682,11 @@ function handleImportJson(event) {
   color: #92400e;
   font-size: 0.7rem;
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.35;
 }
 
 .tag-return {
@@ -2146,43 +3694,147 @@ function handleImportJson(event) {
   color: #475569;
   font-size: 0.7rem;
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.35;
 }
 
-/* 自訂活動區 */
+/* 自訂活動區：清楚區分「一鍵快速插入」與「手動自訂表單」 */
+.custom-box-header {
+  gap: 10px;
+}
+
+.insert-pos-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background-color: #e2e8f0;
+  gap: 2px;
+}
+
+.pos-toggle-btn {
+  padding: 4px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pos-toggle-btn.active {
+  background-color: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
 .custom-desc {
   margin: 0;
   font-size: 0.78rem;
   color: #64748b;
 }
 
-.quick-custom-chips {
+.custom-subsection {
+  border-radius: 9px;
+  padding: 10px 12px;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-preset-panel {
+  background-color: #f0f9ff;
+  border: 1px solid #bae6fd;
+}
+
+.manual-custom-panel {
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+}
+
+.subsection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
+}
+
+.subsection-title {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.subsection-hint {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.quick-custom-chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
 .preset-chip {
-  padding: 5px 10px;
-  border-radius: 16px;
+  padding: 6px 4px;
+  border-radius: 8px;
   border: 1px solid #cbd5e1;
   background-color: #ffffff;
-  color: #334155;
-  font-size: 0.78rem;
-  font-weight: 600;
+  color: #1e293b;
+  font-size: 0.75rem;
+  font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+  transition:
+    background-color 0.14s,
+    border-color 0.14s,
+    color 0.14s;
 }
 
-.preset-chip:hover {
+.preset-chip.preset-rest:hover {
   border-color: #0284c7;
+  background-color: #e0f2fe;
   color: #0369a1;
+}
+
+.preset-chip.preset-transit {
+  background-color: #eef2ff;
+  border-color: #c7d2fe;
+  color: #3730a3;
+}
+
+.preset-chip.preset-transit:hover {
+  border-color: #6366f1;
+  background-color: #e0e7ff;
+  color: #312e81;
 }
 
 .custom-form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  min-width: 0;
+}
+
+.textarea-input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  font-family: inherit;
+  color: #0f172a;
+  background-color: #ffffff;
+  box-sizing: border-box;
+  resize: vertical;
 }
 
 .btn-add-custom {
@@ -2206,6 +3858,8 @@ function handleImportJson(event) {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .day-card {
@@ -2213,6 +3867,8 @@ function handleImportJson(event) {
   border: 1px solid #cbd5e1;
   border-radius: 12px;
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .day-card.is-active {
@@ -2250,43 +3906,63 @@ function handleImportJson(event) {
 }
 
 .section-label-input {
-  width: 82px;
-  padding: 4px 8px;
+  width: 88px;
+  padding: 4px 9px;
   border-radius: 6px;
-  border: 1px solid #93c5fd;
-  background-color: #eff6ff;
-  color: #1d4ed8;
-  font-size: 0.82rem;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #1e293b;
+  font-size: 0.83rem;
   font-weight: 700;
+}
+
+.section-label-input:focus {
+  outline: none;
+  border-color: #0284c7;
 }
 
 .inline-time-field {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   font-size: 0.8rem;
   font-weight: 600;
   color: #475569;
 }
 
 .time-input {
-  padding: 4px 7px;
-  border: 1px solid #fdba74;
-  background-color: #fff7ed;
+  padding: 4px 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
   border-radius: 6px;
-  font-size: 0.82rem;
+  font-size: 0.83rem;
   font-weight: 700;
-  color: #c2410c;
+  color: #0f172a;
+}
+
+.time-input:focus {
+  outline: none;
+  border-color: #0284c7;
 }
 
 .btn-del-day {
   width: 26px;
   height: 26px;
   border-radius: 6px;
-  border: 1px solid #fecaca;
+  border: 1px solid #e2e8f0;
   background-color: #ffffff;
-  color: #dc2626;
+  color: #94a3b8;
   cursor: pointer;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background-color 0.15s;
+}
+
+.btn-del-day:hover:not(:disabled) {
+  border-color: #fecaca;
+  background-color: #fef2f2;
+  color: #dc2626;
 }
 
 .btn-del-day:disabled {
@@ -2294,7 +3970,7 @@ function handleImportJson(event) {
   cursor: not-allowed;
 }
 
-/* 每日獨立倍率列 */
+/* 每日獨立倍率列：統一低彩度中性色，減少視覺負擔 */
 .day-ratios-strip {
   display: flex;
   align-items: center;
@@ -2308,46 +3984,39 @@ function handleImportJson(event) {
 .ratios-strip-label {
   font-size: 0.78rem;
   font-weight: 700;
-  color: #475569;
+  color: #64748b;
 }
 
 .day-ratio-box {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 7px;
-  border-radius: 8px;
-  border: 1px solid transparent;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid #e2e8f0;
+  border-left-width: 3px;
+  background-color: #f8fafc;
+  color: #334155;
 }
 
 .day-ratio-box.tone-orange {
-  background-color: #fff7ed;
-  border-color: #fed7aa;
-  color: #c2410c;
+  border-left-color: #94a3b8;
 }
 
 .day-ratio-box.tone-yellow {
-  background-color: #fefce8;
-  border-color: #fde047;
-  color: #a16207;
+  border-left-color: #cbd5e1;
 }
 
 .day-ratio-box.tone-blue {
-  background-color: #f0f9ff;
-  border-color: #bae6fd;
-  color: #0369a1;
+  border-left-color: #7dd3fc;
 }
 
 .day-ratio-box.tone-green {
-  background-color: #f0fdf4;
-  border-color: #bbf7d0;
-  color: #15803d;
+  border-left-color: #86efac;
 }
 
 .day-ratio-box.tone-purple {
-  background-color: #faf5ff;
-  border-color: #e9d5ff;
-  color: #7e22ce;
+  border-left-color: #c4b5fd;
 }
 
 .ratio-name-input {
@@ -2469,7 +4138,10 @@ function handleImportJson(event) {
 }
 
 .table-scroll-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .schedule-table {
@@ -2502,8 +4174,66 @@ function handleImportJson(event) {
   background-color: #fafafa;
 }
 
+.col-drag {
+  width: 34px;
+  padding: 8px 4px !important;
+  text-align: center !important;
+}
+
+.drag-cell {
+  padding: 4px !important;
+  text-align: center;
+}
+
+.drag-handle-btn {
+  width: 26px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+}
+
+.drag-handle-btn:hover {
+  background-color: #f1f5f9;
+  color: #475569;
+}
+
+.drag-handle-btn:active {
+  cursor: grabbing;
+}
+
+.drag-grip-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.row-dragging {
+  opacity: 0.4;
+  background-color: #e0f2fe !important;
+}
+
+.drop-before td {
+  box-shadow: inset 0 2.5px 0 0 #0284c7;
+}
+
+.drop-after td {
+  box-shadow: inset 0 -2.5px 0 0 #0284c7;
+}
+
+.drop-empty-active td {
+  background-color: #e0f2fe !important;
+  color: #0369a1 !important;
+  font-weight: 700;
+}
+
 .col-note {
-  width: 150px;
+  width: 140px;
 }
 
 .col-mode {
@@ -2522,7 +4252,7 @@ function handleImportJson(event) {
 }
 
 .col-ops {
-  width: 56px;
+  width: 118px;
   text-align: center !important;
 }
 
@@ -2550,7 +4280,16 @@ function handleImportJson(event) {
 }
 
 .name-input {
+  flex: 1;
+  min-width: 110px;
+  width: auto;
   font-weight: 600;
+}
+
+.origin-blank-input {
+  border-color: #cbd5e1;
+  border-style: dashed;
+  background-color: #ffffff;
 }
 
 .center-cell {
@@ -2576,7 +4315,7 @@ function handleImportJson(event) {
 }
 
 .ratio-minutes-text {
-  color: #7e22ce;
+  color: #0f172a;
 }
 
 .row-ratio-select {
@@ -2619,16 +4358,53 @@ function handleImportJson(event) {
 }
 
 .est-time-badge.is-start {
-  background-color: #ffedd5;
-  color: #c2410c;
+  background-color: #f1f5f9;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+}
+
+.row-ops-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.btn-row-move {
+  width: 24px;
+  height: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  background-color: #ffffff;
+  color: #475569;
+  font-size: 0.76rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-row-move:hover:not(:disabled) {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.btn-row-move:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
 }
 
 .btn-row-del {
+  width: 24px;
+  height: 24px;
   border: none;
   background: transparent;
   color: #94a3b8;
   cursor: pointer;
   font-size: 0.85rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .btn-row-del:hover {
@@ -2714,6 +4490,53 @@ function handleImportJson(event) {
 .toolbar-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.toolbar-new {
+  background-color: #f0fdf4;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+.toolbar-new:hover {
+  background-color: #dcfce7;
+}
+
+.toolbar-history {
+  background-color: #f1f5f9;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
+.toolbar-history:hover {
+  background-color: #e2e8f0;
+}
+
+.toolbar-cloud {
+  background-color: #4f46e5;
+  color: #ffffff;
+}
+
+.toolbar-cloud:hover:not(:disabled) {
+  background-color: #4338ca;
+}
+
+.toolbar-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background-color: #0284c7;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
 }
 
 .toolbar-map {
@@ -2809,56 +4632,586 @@ function handleImportJson(event) {
   transform: translateY(-50%) translateX(0);
 }
 
+/* ===== 底部浮動通知（Toast） ===== */
+.bottom-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1850;
+  max-width: min(640px, calc(100vw - 32px));
+  background-color: #0f172a;
+  color: #f8fafc;
+  padding: 11px 16px;
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.24);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.toast-text {
+  word-break: break-word;
+}
+
+.toast-jump-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  background-color: rgba(2, 132, 199, 0.25);
+  color: #7dd3fc;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.toast-jump-btn:hover {
+  background-color: #0284c7;
+  color: #ffffff;
+}
+
+.toast-close {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-size: 0.95rem;
+  cursor: pointer;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+.toast-close:hover {
+  color: #ffffff;
+}
+
+.toast-slide-enter-active,
+.toast-slide-leave-active {
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease;
+}
+
+.toast-slide-enter-from,
+.toast-slide-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 16px);
+}
+
+/* ===== 側滑抽屜：雲端共享百岳上河行程 ===== */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.45);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 1600;
+}
+
+.history-drawer {
+  width: 100%;
+  max-width: 440px;
+  height: 100%;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -8px 0 28px rgba(15, 23, 42, 0.16);
+}
+
+.drawer-header {
+  padding: 18px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.drawer-header h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  color: #0f172a;
+}
+
+.drawer-sub {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.btn-close-panel {
+  background: none;
+  border: none;
+  font-size: 1.1rem;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.drawer-controls {
+  padding: 14px 20px;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.drawer-tab {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #475569;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drawer-tab.active {
+  background-color: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.history-empty {
+  text-align: center;
+  padding: 28px 16px;
+  font-size: 0.88rem;
+  color: #94a3b8;
+}
+
+.history-card {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.history-card:hover {
+  border-color: #0284c7;
+  background-color: #f0f9ff;
+}
+
+.history-card.active {
+  border-color: #0284c7;
+  background-color: #e0f2fe;
+}
+
+.history-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.history-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.history-card-title {
+  font-size: 0.95rem;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.active-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: #0284c7;
+  color: #ffffff;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.author-tag {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #0369a1;
+  background-color: #e0f2fe;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.history-card-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #475569;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.history-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.history-peaks-line {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #15803d;
+  line-height: 1.4;
+}
+
+.history-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.history-time {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.history-card-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.history-load-btn {
+  background-color: #0284c7;
+  color: #ffffff;
+  border: none;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-load-btn:hover {
+  background-color: #0369a1;
+}
+
+.history-del-btn {
+  background-color: #fff1f2;
+  color: #be123c;
+  border: 1px solid #fecdd3;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-del-btn:hover {
+  background-color: #ffe4e6;
+}
+
+/* ===== 儲存至雲端彈窗 ===== */
+.cloud-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1700;
+}
+
+.cloud-modal-card {
+  background-color: #ffffff;
+  width: 100%;
+  max-width: 500px;
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 14px;
+  padding: 22px;
+  box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cloud-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.cloud-modal-header h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  color: #0f172a;
+}
+
+.cloud-summary-box {
+  background-color: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #3730a3;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.83rem;
+  font-weight: 600;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cloud-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cloud-form-group label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.save-mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background-color: #f8fafc;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
+
+.radio-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 500 !important;
+  color: #1e293b !important;
+  cursor: pointer;
+}
+
+.cloud-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.btn-cloud-primary {
+  background-color: #0284c7;
+  color: #ffffff;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-cloud-primary:hover:not(:disabled) {
+  background-color: #0369a1;
+}
+
+.btn-cloud-secondary {
+  background-color: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-cloud-secondary:hover:not(:disabled) {
+  background-color: #f1f5f9;
+}
+
+.btn-cloud-primary:disabled,
+.btn-cloud-secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 @media (max-width: 900px) {
   .builder-columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-/* 手機版：浮動功能列改為底部橫排，並替頁面底部留出空間避免遮擋 */
+@media (max-width: 560px) {
+  .quick-custom-chips {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .custom-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 手機版：徹底防溢位、精簡內距，底部 8 顆功能鍵等寬排列免捲動 */
 @media (max-width: 768px) {
   .planner-page {
-    padding: 16px 14px 96px;
+    padding: 12px 10px 88px;
+    gap: 12px;
+  }
+
+  .page-title {
+    font-size: 1.22rem;
+  }
+
+  .stats-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .stat-pill {
+    padding: 9px 10px;
+  }
+
+  .panel-card {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .builder-top-bar {
+    padding: 10px;
+  }
+
+  .day-tab-btn {
+    padding: 5px 9px;
+    font-size: 0.8rem;
+  }
+
+  .btn-camp-next {
+    width: 100%;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.35;
+  }
+
+  .builder-box {
+    padding: 11px;
+  }
+
+  .custom-subsection {
+    padding: 9px 10px;
+  }
+
+  .box-title {
+    font-size: 0.9rem;
+    word-break: break-word;
+  }
+
+  .filter-row .select-input,
+  .search-input {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .next-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .next-node-card {
+    padding: 9px 10px;
+  }
+
+  .next-node-name {
+    font-size: 0.84rem;
+    word-break: break-word;
   }
 
   .floating-toolbar {
-    right: 12px;
-    left: 12px;
-    bottom: 12px;
+    right: 6px;
+    left: 6px;
+    bottom: 6px;
     top: auto;
     transform: none;
     flex-direction: row;
-    justify-content: space-around;
-    padding: 6px 8px;
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 5px 5px;
+    padding-bottom: max(5px, env(safe-area-inset-bottom));
     border-radius: 14px;
-    gap: 4px;
+    gap: 3px;
+  }
+
+  .floating-toolbar::-webkit-scrollbar {
+    display: none;
   }
 
   .toolbar-divider {
-    width: 1px;
-    height: 24px;
-    margin: 0 2px;
+    display: none;
   }
 
   .toolbar-btn {
+    flex: 1 1 0;
+    min-width: 38px;
     width: auto;
-    min-width: 52px;
     height: auto;
-    padding: 6px 8px;
-    gap: 3px;
-    border-radius: 10px;
+    padding: 5px 2px;
+    gap: 2px;
+    border-radius: 9px;
+  }
+
+  .toolbar-badge {
+    top: -3px;
+    right: 0;
+    min-width: 15px;
+    height: 15px;
+    font-size: 0.6rem;
+    line-height: 11px;
+  }
+
+  .bottom-toast {
+    bottom: 66px;
+    font-size: 0.82rem;
+    padding: 9px 13px;
   }
 
   .toolbar-icon {
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
   }
 
   .mobile-label {
     display: block;
-    font-size: 0.68rem;
+    font-size: 0.62rem;
     font-weight: 700;
     line-height: 1;
+    white-space: nowrap;
   }
 
   .toolbar-tooltip {

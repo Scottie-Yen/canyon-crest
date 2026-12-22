@@ -37,3 +37,10 @@ __screenshots__/
 
 # Vite
 *.timestamp-*-*.mjs
+
+.wrangler/
+.dev.vars
+
+# Python
+__pycache__/
+*.py[cod]

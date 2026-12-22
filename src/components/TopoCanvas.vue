@@ -9,11 +9,7 @@
       </div>
 
       <button type="button" class="btn-export-png" @click="exportAllPagesAsPng">
-        {{
-          pages.length > 1
-            ? `匯出全部圖紙 PNG（${pages.length} 張）`
-            : "匯出高解析 PNG"
-        }}
+        {{ pages.length > 1 ? `匯出全部圖紙 PNG（${pages.length} 張）` : '匯出高解析 PNG' }}
       </button>
     </div>
 
@@ -24,20 +20,10 @@
 
     <!-- 依分頁結果由上往下顯示每一張獨立圖紙 -->
     <div v-else class="sheets-stack">
-      <div
-        v-for="(page, pIdx) in pages"
-        :key="'sheet-' + pIdx"
-        class="sheet-wrapper"
-      >
+      <div v-for="(page, pIdx) in pages" :key="'sheet-' + pIdx" class="sheet-wrapper">
         <div v-if="pages.length > 1" class="sheet-toolbar">
-          <span class="sheet-page-label">
-            第 {{ pIdx + 1 }} / {{ pages.length }} 張
-          </span>
-          <button
-            type="button"
-            class="btn-export-single"
-            @click="exportSinglePageAsPng(pIdx)"
-          >
+          <span class="sheet-page-label"> 第 {{ pIdx + 1 }} / {{ pages.length }} 張 </span>
+          <button type="button" class="btn-export-single" @click="exportSinglePageAsPng(pIdx)">
             單獨下載此頁 PNG
           </button>
         </div>
@@ -49,13 +35,7 @@
           class="topo-svg-sheet"
         >
           <!-- 乾淨微暖白底色，接近手繪圖紙質感且利於列印 -->
-          <rect
-            x="0"
-            y="0"
-            :width="page.width"
-            :height="page.height"
-            fill="#fdfdf9"
-          />
+          <rect x="0" y="0" :width="page.width" :height="page.height" fill="#fdfdf9" />
 
           <!-- 第 1 張圖紙：完整標頭與極簡圖例 -->
           <g v-if="pIdx === 0">
@@ -76,13 +56,8 @@
               font-weight="700"
               font-family="sans-serif"
             >
-              {{ routeInfo.name || "未命名溪降路線" }}
-              <tspan
-                v-if="pages.length > 1"
-                fill="#64748b"
-                font-size="13"
-                font-weight="600"
-              >
+              {{ routeInfo.name || '未命名溪降路線' }}
+              <tspan v-if="pages.length > 1" fill="#64748b" font-size="13" font-weight="600">
                 （1 / {{ pages.length }}）
               </tspan>
             </text>
@@ -106,17 +81,12 @@
               font-weight="700"
               font-family="sans-serif"
             >
-              瀑布數：{{ stats.waterfallCount }} 座 ｜ 最長單段：{{
-                stats.maxDrop
-              }}
-              m ｜ 建議繩長 (3×)：{{ stats.suggestedRope }} m
+              瀑布數：{{ stats.waterfallCount }} 座 ｜ 最長單段：{{ stats.maxDrop }} m ｜ 建議繩長
+              (3×)：{{ stats.suggestedRope }} m
             </text>
 
             <!-- 右側極簡圖例（寬度足夠時顯示在右上角） -->
-            <g
-              v-if="page.width >= 820"
-              :transform="`translate(${page.width - 302}, 24)`"
-            >
+            <g v-if="page.width >= 820" :transform="`translate(${page.width - 302}, 24)`">
               <text
                 x="0"
                 y="12"
@@ -128,49 +98,35 @@
                 ※ 左／右岸皆以「面朝下游」為準
               </text>
 
-              <!-- 人工雙點 ∞ -->
+              <!-- 人工雙點（兩個獨立螺栓圓環） -->
               <g transform="translate(8, 34)">
                 <circle
-                  cx="-3.5"
+                  cx="-4.8"
                   cy="0"
-                  r="3.2"
-                  fill="none"
+                  r="3"
+                  fill="#ffffff"
                   stroke="#0284c7"
-                  stroke-width="1.8"
+                  stroke-width="1.7"
                 />
+                <circle cx="-4.8" cy="0" r="1" fill="#0284c7" />
                 <circle
-                  cx="3.5"
+                  cx="4.8"
                   cy="0"
-                  r="3.2"
-                  fill="none"
+                  r="3"
+                  fill="#ffffff"
                   stroke="#0284c7"
-                  stroke-width="1.8"
+                  stroke-width="1.7"
                 />
+                <circle cx="4.8" cy="0" r="1" fill="#0284c7" />
               </g>
-              <text
-                x="20"
-                y="38"
-                fill="#334155"
-                font-size="11"
-                font-family="sans-serif"
-              >
-                人工
-              </text>
+              <text x="22" y="38" fill="#334155" font-size="11" font-family="sans-serif">人工</text>
 
               <!-- 天然固定點（小樹） -->
               <g transform="translate(62, 41)">
                 <rect x="-1.5" y="-8" width="3" height="8" fill="#78350f" />
                 <circle cx="0" cy="-12" r="5.5" fill="#65a30d" />
               </g>
-              <text
-                x="74"
-                y="38"
-                fill="#334155"
-                font-size="11"
-                font-family="sans-serif"
-              >
-                天然
-              </text>
+              <text x="74" y="38" fill="#334155" font-size="11" font-family="sans-serif">天然</text>
 
               <!-- 垂降 -->
               <line
@@ -182,25 +138,12 @@
                 stroke-width="2"
                 stroke-dasharray="4 3"
               />
-              <text
-                x="140"
-                y="38"
-                fill="#334155"
-                font-size="11"
-                font-family="sans-serif"
-              >
+              <text x="140" y="38" fill="#334155" font-size="11" font-family="sans-serif">
                 垂降
               </text>
 
               <!-- 危險 -->
-              <rect
-                x="176"
-                y="26"
-                width="44"
-                height="16"
-                rx="4"
-                fill="#fee2e2"
-              />
+              <rect x="176" y="26" width="44" height="16" rx="4" fill="#fee2e2" />
               <text
                 x="198"
                 y="38"
@@ -245,7 +188,7 @@
               font-weight="700"
               font-family="sans-serif"
             >
-              {{ routeInfo.name || "未命名溪降路線" }}（續）
+              {{ routeInfo.name || '未命名溪降路線' }}（續）
             </text>
             <text
               :x="page.width - 32"
@@ -260,541 +203,780 @@
             </text>
           </g>
 
-          <!-- 承上頁標記 -->
-          <text
-            v-if="page.hasPrev"
-            :x="page.startX"
-            :y="page.startY - 14"
-            fill="#0284c7"
-            font-size="11.5"
-            font-weight="700"
-            font-family="sans-serif"
-          >
-            ← 承上頁
-          </text>
-
-          <!-- 水潭藍色凹槽與水波紋（畫在主線下方，視覺柔和不刺眼） -->
-          <g
-            v-for="(pool, poolIdx) in page.pools"
-            :key="'pool-' + pIdx + '-' + poolIdx"
-          >
-            <path
-              :d="pool.basinPath"
-              :fill="pool.fill"
-              :fill-opacity="pool.opacity"
-            />
-            <path
-              :d="pool.wavePath"
-              fill="none"
-              stroke="#0284c7"
-              stroke-width="1.4"
-              stroke-linecap="round"
-            />
-          </g>
-
-          <!-- 圓滑主地形曲線（仿手繪極簡風格，無笨重灰底） -->
-          <path
-            :d="page.profilePath"
-            fill="none"
-            stroke="#1e293b"
-            stroke-width="3.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-
-          <!-- 續下頁標記 -->
-          <text
-            v-if="page.hasNext"
-            :x="page.endX + 10"
-            :y="page.endY + 4"
-            fill="#0284c7"
-            font-size="11.5"
-            font-weight="700"
-            font-family="sans-serif"
-          >
-            續下頁 →
-          </text>
-
-          <!-- 路段節點：圖片化路況圖示、撤退箭頭、水深、危險與備註 -->
-          <g
-            v-for="(seg, sIdx) in page.segmentItems"
-            :key="'seg-' + pIdx + '-' + sIdx"
-          >
-            <!-- 路況圖片化向量圖示列（置於路段曲線上方的視覺焦點） -->
-            <g
-              v-for="(icon, iIdx) in seg.icons"
-              :key="'icon-' + sIdx + '-' + iIdx"
-              :transform="`translate(${icon.x}, ${icon.y})`"
+          <!-- 主繪圖內容層：含自動垂直平移，確保爬升路段不會超出頁首 -->
+          <g :transform="`translate(0, ${page.contentOffsetY})`">
+            <!-- 承上頁標記 -->
+            <text
+              v-if="page.hasPrev"
+              :x="page.startX"
+              :y="page.startY - 14"
+              fill="#0284c7"
+              font-size="11.5"
+              font-weight="700"
+              font-family="sans-serif"
             >
-              <!-- 巨石區：三顆堆疊圓潤石塊 -->
-              <g v-if="icon.kind === 'boulder'">
+              ← 承上頁
+            </text>
+
+            <!-- 水潭藍色凹槽與水波紋（畫在主線下方，視覺柔和不刺眼） -->
+            <g v-for="(pool, poolIdx) in page.pools" :key="'pool-' + pIdx + '-' + poolIdx">
+              <path :d="pool.basinPath" :fill="pool.fill" :fill-opacity="pool.opacity" />
+              <path
+                :d="pool.wavePath"
+                fill="none"
+                stroke="#0284c7"
+                stroke-width="1.4"
+                stroke-linecap="round"
+              />
+            </g>
+
+            <!-- 圓滑主地形曲線（仿手繪極簡風格，無笨重灰底） -->
+            <path
+              :d="page.profilePath"
+              fill="none"
+              stroke="#1e293b"
+              stroke-width="3.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+
+            <!-- 續下頁標記 -->
+            <text
+              v-if="page.hasNext"
+              :x="page.nextLabelX"
+              :y="page.nextLabelY"
+              :text-anchor="page.nextLabelAnchor"
+              fill="#0284c7"
+              font-size="11.5"
+              font-weight="700"
+              font-family="sans-serif"
+            >
+              續下頁 →
+            </text>
+
+            <!-- 路段節點：爬升箭頭、圖片化路況圖示、撤退箭頭、水深、危險與備註 -->
+            <g v-for="(seg, sIdx) in page.segmentItems" :key="'seg-' + pIdx + '-' + sIdx">
+              <!-- 上切／爬升輔助綠色虛線與高度膠囊 -->
+              <g v-if="seg.isAscent">
                 <path
-                  d="M -12 4 Q -13 -5, -5 -6 Q 1 -6, 2 4 Z"
-                  fill="#cbd5e1"
-                  stroke="#475569"
-                  stroke-width="1.4"
+                  :d="seg.ascentArrowPath"
+                  fill="none"
+                  stroke="#16a34a"
+                  stroke-width="1.9"
+                  stroke-dasharray="5 3"
+                  stroke-linecap="round"
                 />
-                <path
-                  d="M -2 4 Q 0 -9, 8 -8 Q 14 -7, 13 4 Z"
-                  fill="#94a3b8"
-                  stroke="#475569"
-                  stroke-width="1.4"
+                <polygon
+                  :points="`${seg.ascentArrowEndX + 2},${seg.ascentArrowEndY} ${
+                    seg.ascentArrowEndX - 5
+                  },${seg.ascentArrowEndY - 3.5} ${seg.ascentArrowEndX - 5},${
+                    seg.ascentArrowEndY + 3.5
+                  }`"
+                  fill="#16a34a"
                 />
-                <path
-                  d="M -7 5 Q -4 -2, 3 -1 Q 8 0, 7 5 Z"
-                  fill="#e2e8f0"
-                  stroke="#475569"
-                  stroke-width="1.3"
-                />
+
+                <g :transform="`translate(${seg.ascentBadgeX}, ${seg.ascentBadgeY})`">
+                  <rect
+                    :x="-seg.ascentBadgeWidth / 2"
+                    y="-10"
+                    :width="seg.ascentBadgeWidth"
+                    height="18"
+                    rx="9"
+                    fill="#dcfce7"
+                    stroke="#86efac"
+                    stroke-width="1"
+                  />
+                  <text
+                    x="0"
+                    y="2.5"
+                    text-anchor="middle"
+                    fill="#15803d"
+                    font-size="10.5"
+                    font-weight="700"
+                    font-family="sans-serif"
+                  >
+                    {{ seg.ascentBadgeText }}
+                  </text>
+                </g>
               </g>
 
-              <!-- 跳水：弧線跳躍箭頭 ＋ 水花波紋 ＋ 選填高度 -->
-              <g v-else-if="icon.kind === 'jump'">
+              <!-- 路況圖片化向量圖示列（置於路段曲線上方的視覺焦點） -->
+              <g
+                v-for="(icon, iIdx) in seg.icons"
+                :key="'icon-' + sIdx + '-' + iIdx"
+                :transform="`translate(${icon.x}, ${icon.y})`"
+              >
+                <!-- 巨石區：三顆堆疊圓潤石塊 -->
+                <g v-if="icon.kind === 'boulder'">
+                  <path
+                    d="M -12 4 Q -13 -5, -5 -6 Q 1 -6, 2 4 Z"
+                    fill="#cbd5e1"
+                    stroke="#475569"
+                    stroke-width="1.4"
+                  />
+                  <path
+                    d="M -2 4 Q 0 -9, 8 -8 Q 14 -7, 13 4 Z"
+                    fill="#94a3b8"
+                    stroke="#475569"
+                    stroke-width="1.4"
+                  />
+                  <path
+                    d="M -7 5 Q -4 -2, 3 -1 Q 8 0, 7 5 Z"
+                    fill="#e2e8f0"
+                    stroke="#475569"
+                    stroke-width="1.3"
+                  />
+                </g>
+
+                <!-- 跳水：弧線跳躍箭頭 ＋ 水花波紋 ＋ 選填高度 -->
+                <g v-else-if="icon.kind === 'jump'">
+                  <path
+                    d="M -9 -8 Q -1 -16, 6 -2"
+                    fill="none"
+                    stroke="#0284c7"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                  />
+                  <polygon points="7,0 2,-3 8,-5" fill="#0284c7" />
+                  <path
+                    d="M -6 3 Q 0 0, 6 3 T 12 3"
+                    fill="none"
+                    stroke="#0284c7"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                  <circle cx="2" cy="-1" r="1.2" fill="#38bdf8" />
+                  <circle cx="10" cy="-1" r="1.2" fill="#38bdf8" />
+                  <text
+                    v-if="icon.badge"
+                    x="0"
+                    y="-17"
+                    text-anchor="middle"
+                    fill="#0369a1"
+                    font-size="10"
+                    font-weight="700"
+                    font-family="sans-serif"
+                  >
+                    {{ icon.badge }}
+                  </text>
+                </g>
+
+                <!-- 深潭游泳：水波 ＋ 泳者意象 -->
+                <g v-else-if="icon.kind === 'swim'">
+                  <circle cx="-4" cy="-6" r="2.6" fill="#0284c7" />
+                  <path
+                    d="M -1 -4 Q 4 -8, 9 -3"
+                    fill="none"
+                    stroke="#0284c7"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M -11 1 Q -5 -2, 0 1 T 11 1"
+                    fill="none"
+                    stroke="#0284c7"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M -9 5 Q -4 2, 0 5 T 9 5"
+                    fill="none"
+                    stroke="#38bdf8"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                </g>
+
+                <!-- 平溪涉水：柔和藍色水波 -->
+                <g v-else-if="icon.kind === 'water'">
+                  <path
+                    d="M -10 -1 Q -5 -4, 0 -1 T 10 -1"
+                    fill="none"
+                    stroke="#0ea5e9"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M -8 4 Q -4 1, 0 4 T 8 4"
+                    fill="none"
+                    stroke="#38bdf8"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                </g>
+
+                <!-- 滑瀑：斜坡水流下滑箭頭 -->
+                <g v-else-if="icon.kind === 'slide'">
+                  <path
+                    d="M -9 -8 Q -1 -6, 8 3"
+                    fill="none"
+                    stroke="#0284c7"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                  <polygon points="10,5 4,4 8,-1" fill="#0284c7" />
+                  <path
+                    d="M -10 -3 Q -3 -1, 3 5"
+                    fill="none"
+                    stroke="#7dd3fc"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                </g>
+
+                <!-- 徒手下攀：小階梯下切符號 -->
+                <g v-else-if="icon.kind === 'downclimb'">
+                  <path
+                    d="M -10 -7 H -4 V -2 H 2 V 3 H 8"
+                    fill="none"
+                    stroke="#475569"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M 4 -8 L 10 -2"
+                    stroke="#ea580c"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                  <polygon points="11,-1 7,-1 10,-5" fill="#ea580c" />
+                </g>
+
+                <!-- 狹窄峽谷：兩側收窄岩壁 -->
+                <g v-else-if="icon.kind === 'narrow'">
+                  <path
+                    d="M -9 -9 Q -2 -2, -6 5"
+                    fill="none"
+                    stroke="#334155"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M 9 -9 Q 2 -2, 6 5"
+                    fill="none"
+                    stroke="#334155"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                  <path d="M -3 3 Q 0 1, 3 3" fill="none" stroke="#0284c7" stroke-width="1.4" />
+                </g>
+
+                <!-- 架繩橫渡：雙點微垂橫渡繩 -->
+                <g v-else-if="icon.kind === 'traverse'">
+                  <circle cx="-10" cy="-3" r="2.2" fill="#ea580c" />
+                  <circle cx="10" cy="-3" r="2.2" fill="#ea580c" />
+                  <path
+                    d="M -10 -3 Q 0 3, 10 -3"
+                    fill="none"
+                    stroke="#ea580c"
+                    stroke-width="1.7"
+                    stroke-dasharray="3 2"
+                  />
+                </g>
+
+                <!-- 支流匯入：藍色 Y 型匯流 -->
+                <g v-else-if="icon.kind === 'tributary'">
+                  <path
+                    d="M -8 -8 Q -2 -3, 0 0 M 8 -8 Q 2 -3, 0 0 L 0 5"
+                    fill="none"
+                    stroke="#0284c7"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                  />
+                  <polygon points="0,7 -3,3 3,3" fill="#0284c7" />
+                </g>
+
+                <!-- 山路：虛線山徑與小樹 -->
+                <g v-else-if="icon.kind === 'trail'">
+                  <path
+                    d="M -11 5 Q -4 1, 2 -1 T 11 -6"
+                    fill="none"
+                    stroke="#78350f"
+                    stroke-width="1.8"
+                    stroke-dasharray="3 2"
+                    stroke-linecap="round"
+                  />
+                  <rect x="-8" y="-5" width="2" height="6" fill="#78350f" />
+                  <circle cx="-7" cy="-8" r="4" fill="#65a30d" />
+                </g>
+
+                <!-- 邊坡：傾斜土坡與草叢 -->
+                <g v-else-if="icon.kind === 'sidehill'">
+                  <path
+                    d="M -11 5 L 10 -7"
+                    fill="none"
+                    stroke="#a16207"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M -4 1 Q -5 -5, -2 -7 M -4 1 Q -1 -4, 1 -4"
+                    fill="none"
+                    stroke="#16a34a"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M 4 -3 Q 3 -8, 6 -10 M 4 -3 Q 7 -7, 9 -7"
+                    fill="none"
+                    stroke="#15803d"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                </g>
+
+                <!-- 上溯：水波與向上溯行箭頭 -->
+                <g v-else-if="icon.kind === 'upstream'">
+                  <path
+                    d="M -10 4 Q -5 1, 0 4 T 10 4"
+                    fill="none"
+                    stroke="#0284c7"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M -6 -1 L 6 -9"
+                    fill="none"
+                    stroke="#0284c7"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                  />
+                  <polygon points="8,-10 2,-9 6,-5" fill="#0284c7" />
+                </g>
+
+                <!-- 攀岩：向上岩階與攀升箭頭 -->
+                <g v-else-if="icon.kind === 'climb'">
+                  <path
+                    d="M -10 5 H -4 V 0 H 2 V -5 H 8"
+                    fill="none"
+                    stroke="#475569"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -7 -1 L 0 -8"
+                    stroke="#ea580c"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                  />
+                  <polygon points="2,-10 -3,-8 0,-5" fill="#ea580c" />
+                </g>
+
+                <!-- 營地：三角帳篷 ＋ 可搭帳篷數 -->
+                <g v-else-if="icon.kind === 'camp'">
+                  <path
+                    d="M -11 5 L 0 -9 L 11 5 Z"
+                    fill="#fef3c7"
+                    stroke="#b45309"
+                    stroke-width="1.7"
+                    stroke-linejoin="round"
+                  />
+                  <path d="M -3.5 5 L 0 -1 L 3.5 5 Z" fill="#d97706" />
+                  <path
+                    d="M -2.2 -11.5 L 0 -9 L 2.2 -11.5"
+                    fill="none"
+                    stroke="#b45309"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                  <text
+                    v-if="icon.badge"
+                    x="0"
+                    y="-14"
+                    text-anchor="middle"
+                    fill="#b45309"
+                    font-size="10"
+                    font-weight="700"
+                    font-family="sans-serif"
+                  >
+                    {{ icon.badge }}
+                  </text>
+                </g>
+              </g>
+
+              <!-- 高繞／撤退向上虛線箭頭 -->
+              <g v-if="seg.hasEscape">
                 <path
-                  d="M -9 -8 Q -1 -16, 6 -2"
+                  :d="`M ${seg.escapeX} ${seg.escapeBaseY - 4} Q ${
+                    seg.escapeX + 6
+                  } ${seg.escapeBaseY - 22}, ${seg.escapeX + 18} ${seg.escapeBaseY - 34}`"
                   fill="none"
-                  stroke="#0284c7"
-                  stroke-width="1.8"
+                  stroke="#15803d"
+                  stroke-width="2"
+                  stroke-dasharray="4 2"
                   stroke-linecap="round"
                 />
-                <polygon points="7,0 2,-3 8,-5" fill="#0284c7" />
-                <path
-                  d="M -6 3 Q 0 0, 6 3 T 12 3"
-                  fill="none"
-                  stroke="#0284c7"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
+                <polygon
+                  :points="`${seg.escapeX + 20},${seg.escapeBaseY - 36} ${
+                    seg.escapeX + 12
+                  },${seg.escapeBaseY - 33} ${seg.escapeX + 18},${seg.escapeBaseY - 27}`"
+                  fill="#15803d"
                 />
-                <circle cx="2" cy="-1" r="1.2" fill="#38bdf8" />
-                <circle cx="10" cy="-1" r="1.2" fill="#38bdf8" />
                 <text
-                  v-if="icon.badge"
-                  x="0"
-                  y="-17"
-                  text-anchor="middle"
-                  fill="#0369a1"
-                  font-size="10"
+                  :x="seg.escapeX + 22"
+                  :y="seg.escapeBaseY - 34"
+                  fill="#15803d"
+                  font-size="11"
                   font-weight="700"
                   font-family="sans-serif"
                 >
-                  {{ icon.badge }}
+                  撤退({{ seg.escapeSide }})
                 </text>
               </g>
 
-              <!-- 深潭游泳：水波 ＋ 泳者意象 -->
-              <g v-else-if="icon.kind === 'swim'">
-                <circle cx="-4" cy="-6" r="2.6" fill="#0284c7" />
-                <path
-                  d="M -1 -4 Q 4 -8, 9 -3"
-                  fill="none"
-                  stroke="#0284c7"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                />
-                <path
-                  d="M -11 1 Q -5 -2, 0 1 T 11 1"
-                  fill="none"
-                  stroke="#0284c7"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                />
-                <path
-                  d="M -9 5 Q -4 2, 0 5 T 9 5"
-                  fill="none"
-                  stroke="#38bdf8"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
-                />
-              </g>
-
-              <!-- 平溪涉水：柔和藍色水波 -->
-              <g v-else-if="icon.kind === 'water'">
-                <path
-                  d="M -10 -1 Q -5 -4, 0 -1 T 10 -1"
-                  fill="none"
-                  stroke="#0ea5e9"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                />
-                <path
-                  d="M -8 4 Q -4 1, 0 4 T 8 4"
-                  fill="none"
-                  stroke="#38bdf8"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
-                />
-              </g>
-
-              <!-- 滑瀑：斜坡水流下滑箭頭 -->
-              <g v-else-if="icon.kind === 'slide'">
-                <path
-                  d="M -9 -8 Q -1 -6, 8 3"
-                  fill="none"
-                  stroke="#0284c7"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                />
-                <polygon points="10,5 4,4 8,-1" fill="#0284c7" />
-                <path
-                  d="M -10 -3 Q -3 -1, 3 5"
-                  fill="none"
-                  stroke="#7dd3fc"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
-                />
-              </g>
-
-              <!-- 徒手下攀：小階梯下切符號 -->
-              <g v-else-if="icon.kind === 'downclimb'">
-                <path
-                  d="M -10 -7 H -4 V -2 H 2 V 3 H 8"
-                  fill="none"
-                  stroke="#475569"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-                <path
-                  d="M 4 -8 L 10 -2"
-                  stroke="#ea580c"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                />
-                <polygon points="11,-1 7,-1 10,-5" fill="#ea580c" />
-              </g>
-
-              <!-- 狹窄峽谷：兩側收窄岩壁 -->
-              <g v-else-if="icon.kind === 'narrow'">
-                <path
-                  d="M -9 -9 Q -2 -2, -6 5"
-                  fill="none"
-                  stroke="#334155"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                />
-                <path
-                  d="M 9 -9 Q 2 -2, 6 5"
-                  fill="none"
-                  stroke="#334155"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                />
-                <path
-                  d="M -3 3 Q 0 1, 3 3"
-                  fill="none"
-                  stroke="#0284c7"
-                  stroke-width="1.4"
-                />
-              </g>
-
-              <!-- 架繩橫渡：雙點微垂橫渡繩 -->
-              <g v-else-if="icon.kind === 'traverse'">
-                <circle cx="-10" cy="-3" r="2.2" fill="#ea580c" />
-                <circle cx="10" cy="-3" r="2.2" fill="#ea580c" />
-                <path
-                  d="M -10 -3 Q 0 3, 10 -3"
-                  fill="none"
-                  stroke="#ea580c"
-                  stroke-width="1.7"
-                  stroke-dasharray="3 2"
-                />
-              </g>
-
-              <!-- 支流匯入：藍色 Y 型匯流 -->
-              <g v-else-if="icon.kind === 'tributary'">
-                <path
-                  d="M -8 -8 Q -2 -3, 0 0 M 8 -8 Q 2 -3, 0 0 L 0 5"
-                  fill="none"
-                  stroke="#0284c7"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                />
-                <polygon points="0,7 -3,3 3,3" fill="#0284c7" />
-              </g>
-            </g>
-
-            <!-- 高繞／撤退向上虛線箭頭 -->
-            <g v-if="seg.hasEscape">
-              <path
-                :d="`M ${seg.escapeX} ${seg.escapeBaseY - 4} Q ${
-                  seg.escapeX + 6
-                } ${seg.escapeBaseY - 22}, ${seg.escapeX + 18} ${
-                  seg.escapeBaseY - 34
-                }`"
-                fill="none"
-                stroke="#15803d"
-                stroke-width="2"
-                stroke-dasharray="4 2"
-                stroke-linecap="round"
-              />
-              <polygon
-                :points="`${seg.escapeX + 20},${seg.escapeBaseY - 36} ${
-                  seg.escapeX + 12
-                },${seg.escapeBaseY - 33} ${seg.escapeX + 18},${
-                  seg.escapeBaseY - 27
-                }`"
-                fill="#15803d"
-              />
+              <!-- 精簡路段標籤（文字收斂為輔助，重點由上方圖示呈現） -->
               <text
-                :x="seg.escapeX + 22"
-                :y="seg.escapeBaseY - 34"
-                fill="#15803d"
-                font-size="11"
-                font-weight="700"
-                font-family="sans-serif"
-              >
-                撤退({{ seg.escapeSide }})
-              </text>
-            </g>
-
-            <!-- 精簡路段標籤（文字收斂為輔助，重點由上方圖示呈現） -->
-            <text
-              v-if="seg.subText"
-              :x="seg.midX"
-              :y="seg.labelY"
-              text-anchor="middle"
-              fill="#475569"
-              font-size="10.5"
-              font-weight="600"
-              font-family="sans-serif"
-            >
-              {{ seg.subText }}
-            </text>
-
-            <!-- 路段危險膠囊標籤 -->
-            <g
-              v-for="(hz, hIdx) in seg.hazards"
-              :key="'shz-' + pIdx + '-' + sIdx + '-' + hIdx"
-              :transform="`translate(${seg.midX}, ${
-                seg.hazardStartY + hIdx * 19
-              })`"
-            >
-              <rect
-                :x="-hz.width / 2"
-                y="-11"
-                :width="hz.width"
-                height="17"
-                rx="8"
-                fill="#fee2e2"
-                stroke="#fca5a5"
-                stroke-width="1"
-              />
-              <text
-                x="0"
-                y="1"
+                v-if="seg.subText"
+                :x="seg.midX"
+                :y="seg.labelY"
                 text-anchor="middle"
-                fill="#b91c1c"
-                font-size="10.5"
-                font-weight="700"
-                font-family="sans-serif"
-              >
-                ⚠ {{ hz.label }}
-              </text>
-            </g>
-
-            <!-- 補充備註 -->
-            <text
-              v-if="seg.note"
-              :x="seg.midX"
-              :y="seg.noteY"
-              text-anchor="middle"
-              fill="#64748b"
-              font-size="10.5"
-              font-family="sans-serif"
-            >
-              {{ seg.note }}
-            </text>
-          </g>
-
-          <!-- 瀑布節點：固定點圖示、圓滑垂降虛線、極簡資訊與瀑底狀態 -->
-          <g v-for="wf in page.waterfalls" :key="'wf-' + pIdx + '-' + wf.wfNum">
-            <!-- 圓滑垂降虛線（僅在勾選垂降或技術確保時繪製） -->
-            <g v-if="wf.showRappelLine">
-              <path
-                :d="wf.rappelPath"
-                fill="none"
-                stroke="#ea580c"
-                stroke-width="1.9"
-                stroke-dasharray="4 4"
-                stroke-linecap="round"
-              />
-              <polygon
-                :points="`${wf.rappelEndX},${wf.rappelEndY + 2} ${
-                  wf.rappelEndX - 3.5
-                },${wf.rappelEndY - 5} ${wf.rappelEndX + 3.5},${
-                  wf.rappelEndY - 5
-                }`"
-                fill="#ea580c"
-              />
-            </g>
-
-            <!-- 崖頂固定點圖示（直接立在曲線上） -->
-            <g :transform="`translate(${wf.anchorX}, ${wf.anchorY})`">
-              <!-- 天然・繞樹：小綠樹 -->
-              <g v-if="wf.anchorIcon === 'tree'">
-                <rect
-                  x="-2"
-                  y="-11"
-                  width="4"
-                  height="11"
-                  rx="1"
-                  fill="#78350f"
-                />
-                <circle cx="0" cy="-16" r="7" fill="#4d7c0f" />
-                <circle cx="-4" cy="-13" r="4.8" fill="#65a30d" />
-                <circle cx="4" cy="-13" r="4.8" fill="#84cc16" />
-              </g>
-
-              <!-- 人工・雙點：∞ 雙環符號 -->
-              <g v-else-if="wf.anchorIcon === 'double-bolt'">
-                <circle
-                  cx="-4.2"
-                  cy="-7"
-                  r="3.6"
-                  fill="#ffffff"
-                  stroke="#0284c7"
-                  stroke-width="2"
-                />
-                <circle
-                  cx="4.2"
-                  cy="-7"
-                  r="3.6"
-                  fill="#ffffff"
-                  stroke="#0284c7"
-                  stroke-width="2"
-                />
-              </g>
-
-              <!-- 人工・單點：單圓環 -->
-              <g v-else-if="wf.anchorIcon === 'single-bolt'">
-                <circle
-                  cx="0"
-                  cy="-7"
-                  r="4.2"
-                  fill="#ffffff"
-                  stroke="#0284c7"
-                  stroke-width="2"
-                />
-                <circle cx="0" cy="-7" r="1.4" fill="#0284c7" />
-              </g>
-
-              <!-- 無固定點：淡灰虛線圓 -->
-              <circle
-                v-else
-                cx="0"
-                cy="-6"
-                r="4"
-                fill="#ffffff"
-                stroke="#94a3b8"
-                stroke-width="1.6"
-                stroke-dasharray="2 2"
-              />
-            </g>
-
-            <!-- 瀑布右上極簡資訊列 -->
-            <g :transform="`translate(${wf.infoX}, ${wf.infoY})`">
-              <text
-                x="0"
-                y="0"
-                fill="#0f172a"
-                font-size="14"
-                font-weight="800"
-                font-family="sans-serif"
-              >
-                W{{ wf.wfNum }} · {{ wf.height }}m
-                <tspan
-                  v-if="wf.sideShort"
-                  fill="#0369a1"
-                  font-size="12.5"
-                  font-weight="700"
-                >
-                  ({{ wf.sideShort }})
-                </tspan>
-                <tspan
-                  v-if="wf.shapeLabel"
-                  fill="#64748b"
-                  font-size="11"
-                  font-weight="600"
-                >
-                  {{ wf.shapeLabel }}
-                </tspan>
-              </text>
-
-              <text
-                x="0"
-                y="17"
-                :fill="
-                  wf.anchorCategory === 'natural'
-                    ? '#15803d'
-                    : wf.anchorCategory === 'artificial'
-                      ? '#0369a1'
-                      : '#64748b'
-                "
-                font-size="11"
-                font-weight="700"
-                font-family="sans-serif"
-              >
-                {{ wf.anchorSubText }}
-                <tspan v-if="wf.techText" fill="#7c3aed" font-weight="600">
-                  {{ wf.techText }}
-                </tspan>
-              </text>
-
-              <text
-                v-if="wf.note"
-                x="0"
-                y="33"
                 fill="#475569"
                 font-size="10.5"
+                font-weight="600"
                 font-family="sans-serif"
               >
-                {{ wf.note }}
+                {{ seg.subText }}
+              </text>
+
+              <!-- 路段危險膠囊標籤 -->
+              <g
+                v-for="(hz, hIdx) in seg.hazards"
+                :key="'shz-' + pIdx + '-' + sIdx + '-' + hIdx"
+                :transform="`translate(${seg.midX}, ${seg.hazardStartY + hIdx * 19})`"
+              >
+                <rect
+                  :x="-hz.width / 2"
+                  y="-11"
+                  :width="hz.width"
+                  height="17"
+                  rx="8"
+                  fill="#fee2e2"
+                  stroke="#fca5a5"
+                  stroke-width="1"
+                />
+                <text
+                  x="0"
+                  y="1"
+                  text-anchor="middle"
+                  fill="#b91c1c"
+                  font-size="10.5"
+                  font-weight="700"
+                  font-family="sans-serif"
+                >
+                  ⚠ {{ hz.label }}
+                </text>
+              </g>
+
+              <!-- 補充備註 -->
+              <text
+                v-if="seg.note"
+                :x="seg.midX"
+                :y="seg.noteY"
+                text-anchor="middle"
+                fill="#64748b"
+                font-size="10.5"
+                font-family="sans-serif"
+              >
+                {{ seg.note }}
               </text>
             </g>
 
-            <!-- 瀑底水深文字（有深潭時同步已有藍色水潭繪製） -->
-            <text
-              v-if="wf.baseWaterText"
-              :x="wf.baseCenterX"
-              :y="wf.baseLabelY"
-              text-anchor="middle"
-              fill="#0369a1"
-              font-size="10.5"
-              font-weight="600"
-              font-family="sans-serif"
-            >
-              {{ wf.baseWaterText }}
-            </text>
-
-            <!-- 瀑底危險膠囊標籤 -->
-            <g
-              v-for="(hz, bhIdx) in wf.baseHazards"
-              :key="'bhz-' + pIdx + '-' + wf.wfNum + '-' + bhIdx"
-              :transform="`translate(${wf.baseCenterX}, ${
-                wf.baseHazardY + bhIdx * 19
-              })`"
-            >
-              <rect
-                :x="-hz.width / 2"
-                y="-11"
-                :width="hz.width"
-                height="17"
-                rx="8"
-                fill="#fee2e2"
-                stroke="#fca5a5"
-                stroke-width="1"
+            <!-- 瀑布節點：壁面植被裝飾、固定點圖示、圓滑垂降虛線、極簡資訊與瀑底狀態 -->
+            <g v-for="(wf, wfIdx) in page.waterfalls" :key="'wf-' + pIdx + '-' + wf.uid + '-' + wfIdx">
+              <!-- 土坡植被：沿土坡內側加上泥土色虛線紋理 -->
+              <path
+                v-if="wf.soilAccentPath"
+                :d="wf.soilAccentPath"
+                fill="none"
+                stroke="#a16207"
+                stroke-width="2.4"
+                stroke-dasharray="4 4"
+                stroke-linecap="round"
+                opacity="0.72"
               />
+
+              <!-- S瀑：沿 S 型水道繪製柔和藍色水流線 -->
+              <path
+                v-if="wf.sWaterPath"
+                :d="wf.sWaterPath"
+                fill="none"
+                stroke="#0ea5e9"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                opacity="0.82"
+              />
+
+              <!-- 壁面植被圖樣（植被岩壁／土坡植被） -->
+              <g
+                v-for="(decor, dIdx) in wf.wallDecors"
+                :key="'wdec-' + pIdx + '-' + wf.wfNum + '-' + dIdx"
+                :transform="`translate(${decor.x}, ${decor.y})`"
+              >
+                <!-- 植被岩壁：岩面小草簇 ＋ 岩紋短線 -->
+                <g v-if="decor.kind === 'rock-tuft'">
+                  <path
+                    d="M -6 2 L -2 -2 M -5 5 L -1 2"
+                    stroke="#94a3b8"
+                    stroke-width="1.2"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M 1 1 Q 3 -5, 6 -7 M 1 1 Q 6 -2, 9 -2 M 1 1 Q 4 -6, 2 -8"
+                    fill="none"
+                    stroke="#16a34a"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                </g>
+
+                <!-- 土坡植被：較茂密草叢灌木簇 -->
+                <g v-else-if="decor.kind === 'slope-tuft'">
+                  <circle cx="3" cy="-3" r="3.6" fill="#65a30d" opacity="0.9" />
+                  <circle cx="7" cy="-1.5" r="2.8" fill="#4d7c0f" opacity="0.9" />
+                  <path
+                    d="M 1 1 Q 4 -6, 8 -7 M 3 1 Q 8 -3, 11 -4"
+                    fill="none"
+                    stroke="#15803d"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                </g>
+              </g>
+
+              <!-- 橫移進站保護線（先橫移接近垂降工作站，再進行垂降） -->
+              <g v-if="wf.traverseLine">
+                <circle
+                  :cx="wf.traverseLine.startX"
+                  :cy="wf.traverseLine.y"
+                  r="2.6"
+                  fill="#ffffff"
+                  stroke="#ea580c"
+                  stroke-width="1.7"
+                />
+                <path
+                  :d="wf.traverseLine.path"
+                  fill="none"
+                  stroke="#ea580c"
+                  stroke-width="1.8"
+                  stroke-dasharray="4 3"
+                  stroke-linecap="round"
+                />
+                <polygon
+                  :points="`${wf.traverseLine.arrowX + 3},${wf.traverseLine.arrowY} ${
+                    wf.traverseLine.arrowX - 3
+                  },${wf.traverseLine.arrowY - 3} ${wf.traverseLine.arrowX - 3},${
+                    wf.traverseLine.arrowY + 3
+                  }`"
+                  fill="#ea580c"
+                />
+                <text
+                  :x="wf.traverseLine.midX"
+                  :y="wf.traverseLine.y - 6"
+                  text-anchor="middle"
+                  fill="#c2410c"
+                  font-size="9.5"
+                  font-weight="700"
+                  font-family="sans-serif"
+                >
+                  橫移
+                </text>
+              </g>
+
+              <!-- 高繞路線：綠色弧形虛線繞過瀑布 -->
+              <g v-if="wf.bypassLine">
+                <path
+                  :d="wf.bypassLine.path"
+                  fill="none"
+                  stroke="#15803d"
+                  stroke-width="2"
+                  stroke-dasharray="5 3"
+                  stroke-linecap="round"
+                />
+                <polygon
+                  :points="`${wf.bypassLine.endX},${wf.bypassLine.endY + 3} ${
+                    wf.bypassLine.endX - 4
+                  },${wf.bypassLine.endY - 4} ${wf.bypassLine.endX + 4},${wf.bypassLine.endY - 4}`"
+                  fill="#15803d"
+                />
+              </g>
+
+              <!-- 圓滑垂降虛線（僅在勾選垂降或技術確保時繪製） -->
+              <g v-if="wf.showRappelLine">
+                <path
+                  :d="wf.rappelPath"
+                  fill="none"
+                  stroke="#ea580c"
+                  stroke-width="1.9"
+                  stroke-dasharray="4 4"
+                  stroke-linecap="round"
+                />
+                <polygon
+                  :points="`${wf.rappelEndX},${wf.rappelEndY + 2} ${
+                    wf.rappelEndX - 3.5
+                  },${wf.rappelEndY - 5} ${wf.rappelEndX + 3.5},${wf.rappelEndY - 5}`"
+                  fill="#ea580c"
+                />
+              </g>
+
+              <!-- 崖頂固定點圖示（高繞不繪製固定點） -->
+              <g v-if="!wf.isBypass" :transform="`translate(${wf.anchorX}, ${wf.anchorY})`">
+                <!-- 天然・繞樹：小綠樹 -->
+                <g v-if="wf.anchorIcon === 'tree'">
+                  <rect x="-2" y="-11" width="4" height="11" rx="1" fill="#78350f" />
+                  <circle cx="0" cy="-16" r="7" fill="#4d7c0f" />
+                  <circle cx="-4" cy="-13" r="4.8" fill="#65a30d" />
+                  <circle cx="4" cy="-13" r="4.8" fill="#84cc16" />
+                </g>
+
+                <!-- 人工・雙點：兩個分開的螺栓圓環（與單點同造型） -->
+                <g v-else-if="wf.anchorIcon === 'double-bolt'">
+                  <circle
+                    cx="-5.5"
+                    cy="-7"
+                    r="3.6"
+                    fill="#ffffff"
+                    stroke="#0284c7"
+                    stroke-width="1.8"
+                  />
+                  <circle cx="-5.5" cy="-7" r="1.2" fill="#0284c7" />
+                  <circle
+                    cx="5.5"
+                    cy="-7"
+                    r="3.6"
+                    fill="#ffffff"
+                    stroke="#0284c7"
+                    stroke-width="1.8"
+                  />
+                  <circle cx="5.5" cy="-7" r="1.2" fill="#0284c7" />
+                </g>
+
+                <!-- 人工・單點：單圓環 -->
+                <g v-else-if="wf.anchorIcon === 'single-bolt'">
+                  <circle cx="0" cy="-7" r="4.2" fill="#ffffff" stroke="#0284c7" stroke-width="2" />
+                  <circle cx="0" cy="-7" r="1.4" fill="#0284c7" />
+                </g>
+
+                <!-- 無固定點：淡灰虛線圓 -->
+                <circle
+                  v-else
+                  cx="0"
+                  cy="-6"
+                  r="4"
+                  fill="#ffffff"
+                  stroke="#94a3b8"
+                  stroke-width="1.6"
+                  stroke-dasharray="2 2"
+                />
+              </g>
+
+              <!-- 瀑布右上極簡資訊列 -->
+              <g :transform="`translate(${wf.infoX}, ${wf.infoY})`">
+                <text
+                  x="0"
+                  y="0"
+                  :text-anchor="wf.infoAnchor"
+                  fill="#0f172a"
+                  font-size="14"
+                  font-weight="800"
+                  font-family="sans-serif"
+                >
+                  {{ wf.wfTitle }} · {{ wf.height }}m
+                  <tspan
+                    v-if="wf.sideShort"
+                    :fill="wf.isBypass ? '#15803d' : '#0369a1'"
+                    font-size="12.5"
+                    font-weight="700"
+                  >
+                    ({{ wf.sideShort }})
+                  </tspan>
+                  <tspan
+                    v-if="wf.shapeLabel"
+                    :fill="wf.isBypass ? '#15803d' : '#64748b'"
+                    font-size="11"
+                    font-weight="600"
+                  >
+                    {{ wf.shapeLabel }}
+                  </tspan>
+                </text>
+
+                <text
+                  x="0"
+                  y="17"
+                  :text-anchor="wf.infoAnchor"
+                  :fill="
+                    wf.isBypass || wf.anchorCategory === 'natural'
+                      ? '#15803d'
+                      : wf.anchorCategory === 'artificial'
+                        ? '#0369a1'
+                        : '#64748b'
+                  "
+                  font-size="11"
+                  font-weight="700"
+                  font-family="sans-serif"
+                >
+                  {{ wf.anchorSubText }}
+                  <tspan v-if="wf.techText" fill="#7c3aed" font-weight="600">
+                    {{ wf.techText }}
+                  </tspan>
+                </text>
+
+                <text
+                  v-if="wf.note"
+                  x="0"
+                  y="33"
+                  :text-anchor="wf.infoAnchor"
+                  fill="#475569"
+                  font-size="10.5"
+                  font-family="sans-serif"
+                >
+                  {{ wf.note }}
+                </text>
+              </g>
+
+              <!-- 瀑底水深文字（有深潭時同步已有藍色水潭繪製） -->
               <text
-                x="0"
-                y="1"
+                v-if="wf.baseWaterText"
+                :x="wf.baseCenterX"
+                :y="wf.baseLabelY"
                 text-anchor="middle"
-                fill="#b91c1c"
+                fill="#0369a1"
                 font-size="10.5"
-                font-weight="700"
+                font-weight="600"
                 font-family="sans-serif"
               >
-                ⚠ {{ hz.label }}
+                {{ wf.baseWaterText }}
               </text>
+
+              <!-- 瀑底危險膠囊標籤 -->
+              <g
+                v-for="(hz, bhIdx) in wf.baseHazards"
+                :key="'bhz-' + pIdx + '-' + wf.wfNum + '-' + bhIdx"
+                :transform="`translate(${wf.baseCenterX}, ${wf.baseHazardY + bhIdx * 19})`"
+              >
+                <rect
+                  :x="-hz.width / 2"
+                  y="-11"
+                  :width="hz.width"
+                  height="17"
+                  rx="8"
+                  fill="#fee2e2"
+                  stroke="#fca5a5"
+                  stroke-width="1"
+                />
+                <text
+                  x="0"
+                  y="1"
+                  text-anchor="middle"
+                  fill="#b91c1c"
+                  font-size="10.5"
+                  font-weight="700"
+                  font-family="sans-serif"
+                >
+                  ⚠ {{ hz.label }}
+                </text>
+              </g>
             </g>
           </g>
         </svg>
@@ -804,141 +986,170 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onBeforeUpdate, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onBeforeUpdate, onMounted, ref } from 'vue'
 
 const props = defineProps({
   routeInfo: {
     type: Object,
-    required: true
+    required: true,
   },
   stats: {
     type: Object,
-    required: true
+    required: true,
   },
   items: {
     type: Array,
-    required: true
-  }
-});
+    required: true,
+  },
+})
 
-const canvasCardRef = ref(null);
-const containerWidth = ref(1120);
-const svgRefs = ref([]);
-let resizeObserver = null;
+const canvasCardRef = ref(null)
+const containerWidth = ref(1120)
+const svgRefs = ref([])
+let resizeObserver = null
 
 // 每次重新渲染前清空舊的 SVG DOM 參考，避免頁數減少後殘留無效參考
 onBeforeUpdate(() => {
-  svgRefs.value = [];
-});
+  svgRefs.value = []
+})
 
 /**
  * 監聽外層容器寬度變化，供響應式圖紙尺寸與換頁門檻計算使用
  */
 onMounted(() => {
-  if (!canvasCardRef.value) return;
-  containerWidth.value = canvasCardRef.value.clientWidth || 1120;
+  if (!canvasCardRef.value) return
+  containerWidth.value = canvasCardRef.value.clientWidth || 1120
 
-  if (typeof ResizeObserver !== "undefined") {
+  if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect?.width;
+      const w = entries[0]?.contentRect?.width
       if (w && w > 0) {
-        containerWidth.value = Math.round(w);
+        containerWidth.value = Math.round(w)
       }
-    });
-    resizeObserver.observe(canvasCardRef.value);
+    })
+    resizeObserver.observe(canvasCardRef.value)
   }
-});
+})
 
 onBeforeUnmount(() => {
   if (resizeObserver) {
-    resizeObserver.disconnect();
-    resizeObserver = null;
+    resizeObserver.disconnect()
+    resizeObserver = null
   }
-});
+})
 
 // 路段長度 1~5 級對應的像素寬度（最小為 1 級，不再出現 0 寬度）
-const SEGMENT_WIDTH_STEPS = [0, 76, 118, 165, 220, 280];
+const SEGMENT_WIDTH_STEPS = [0, 76, 118, 165, 220, 280]
 
 const WATER_DEPTH_MAP = {
-  dry: { label: "", depthPx: 0, fill: "#bae6fd", opacity: 0 },
-  knee: { label: "及膝～及腰", depthPx: 11, fill: "#bae6fd", opacity: 0.55 },
-  swim: { label: "深潭", depthPx: 22, fill: "#38bdf8", opacity: 0.52 }
-};
+  dry: { label: '', depthPx: 0, fill: '#bae6fd', opacity: 0 },
+  knee: { label: '及膝～及腰', depthPx: 11, fill: '#bae6fd', opacity: 0.55 },
+  swim: { label: '深潭', depthPx: 22, fill: '#38bdf8', opacity: 0.52 },
+}
 
 const SHAPE_LABEL_MAP = {
-  vertical: "",
-  overhang: "懸空",
-  sloped: "斜瀑",
-  stepped: "階梯"
-};
+  vertical: '',
+  'vegetated-rock': '植被岩壁',
+  'vegetated-slope': '土坡植被',
+  overhang: '懸空',
+  sloped: '斜瀑',
+  's-curve': 'S瀑',
+  stepped: '階梯',
+  bypass: '高繞',
+}
 
 const SIDE_SHORT_MAP = {
-  左岸: "左",
-  右岸: "右",
-  中間: "中"
-};
+  左岸: '左',
+  右岸: '右',
+  中間: '中',
+}
 
 // 路況名稱對應到向量圖示代號
 const TERRAIN_ICON_MAP = {
-  巨石區: "boulder",
-  跳水: "jump",
-  深潭游泳: "swim",
-  平溪涉水: "water",
-  滑瀑: "slide",
-  徒手下攀: "downclimb",
-  狹窄峽谷: "narrow",
-  架繩橫渡: "traverse",
-  支流匯入: "tributary"
-};
+  巨石區: 'boulder',
+  跳水: 'jump',
+  深潭游泳: 'swim',
+  平溪涉水: 'water',
+  滑瀑: 'slide',
+  徒手下攀: 'downclimb',
+  狹窄峽谷: 'narrow',
+  架繩橫渡: 'traverse',
+  支流匯入: 'tributary',
+  山路: 'trail',
+  邊坡: 'sidehill',
+  上溯: 'upstream',
+  攀岩: 'climb',
+  營地: 'camp',
+}
 
 /**
  * 記錄各分頁 SVG 的 DOM 參考，供匯出 PNG 使用
  */
 function setSvgRef(el, index) {
   if (el) {
-    svgRefs.value[index] = el;
+    svgRefs.value[index] = el
   }
 }
 
 /**
- * 依目前畫面寬度計算響應式圖紙尺寸與換頁邊界
- * - 電腦寬螢幕：單張寬 1120px、高度容納到 780px，避免太早換頁留白
- * - 平板／中型視窗：單張寬 880px，維持字體清晰
- * - 手機窄螢幕：單張寬 640px，自動提早換頁讓文字不會縮太小
+ * 計算三次貝茲曲線在參數 t（0~1）上的精確座標，讓壁面植被精準貼合曲線
+ */
+function evalCubicBezier(p0, p1, p2, p3, t) {
+  const mt = 1 - t
+  const mt2 = mt * mt
+  const t2 = t * t
+  return {
+    x: mt2 * mt * p0.x + 3 * mt2 * t * p1.x + 3 * mt * t2 * p2.x + t2 * t * p3.x,
+    y: mt2 * mt * p0.y + 3 * mt2 * t * p1.y + 3 * mt * t2 * p2.y + t2 * t * p3.y,
+  }
+}
+
+/**
+ * 估算 SVG 文字的視覺寬度（中文字以全形計算，英數以半形計算），供靠邊自動避讓使用
+ */
+function estimateVisualTextWidth(text, fontSize = 12) {
+  if (!text) return 0
+  let units = 0
+  for (const ch of String(text)) {
+    units += ch.charCodeAt(0) > 255 ? 1 : 0.58
+  }
+  return Math.ceil(units * fontSize)
+}
+
+/**
+ * 依目前畫面寬度計算響應式圖紙尺寸與換頁邊界（提高橫向與縱向利用率，避免右側大片留白）
  */
 const sheetConfig = computed(() => {
   if (containerWidth.value >= 960) {
     return {
       pageWidth: 1120,
-      startX: 46,
-      maxDrawX: 1020,
-      maxDrawY: 780
-    };
+      startX: 34,
+      maxDrawX: 1084,
+      maxDrawY: 1080,
+    }
   }
   if (containerWidth.value >= 700) {
     return {
       pageWidth: 880,
-      startX: 42,
-      maxDrawX: 790,
-      maxDrawY: 740
-    };
+      startX: 30,
+      maxDrawX: 848,
+      maxDrawY: 960,
+    }
   }
   return {
     pageWidth: 640,
-    startX: 38,
-    maxDrawX: 560,
-    maxDrawY: 760
-  };
-});
+    startX: 26,
+    maxDrawX: 612,
+    maxDrawY: 900,
+  }
+})
 
 /**
  * 過濾掉使用者暫時隱藏的節點，只保留要繪製的項目
  */
-const visibleItems = computed(() =>
-  (props.items || []).filter((item) => !item.hidden)
-);
+const visibleItems = computed(() => (props.items || []).filter((item) => !item.hidden))
 
-const visibleItemsCount = computed(() => visibleItems.value.length);
+const visibleItemsCount = computed(() => visibleItems.value.length)
 
 /**
  * 估算危險標籤的膠囊寬度，避免中文字溢出圓角框
@@ -946,86 +1157,86 @@ const visibleItemsCount = computed(() => visibleItems.value.length);
 function buildHazardPills(hazards = []) {
   return hazards.map((label) => ({
     label,
-    width: Math.max(62, label.length * 12 + 24)
-  }));
+    width: Math.max(62, label.length * 12 + 24),
+  }))
 }
 
 /**
  * 將路段長度等級（1~5）轉為水平繪圖像素寬度
  */
 function getSegmentWidthPx(lengthLevel) {
-  const idx = Math.max(1, Math.min(5, Number(lengthLevel) || 1));
-  return SEGMENT_WIDTH_STEPS[idx];
+  const idx = Math.max(1, Math.min(5, Number(lengthLevel) || 1))
+  return SEGMENT_WIDTH_STEPS[idx]
 }
 
 /**
  * 根據固定點設定回傳崖頂要繪製的向量圖示種類
- * - 天然固定點（不論繞樹或繩環）統一使用 "tree" 小樹圖示，實際架設方式由下方文字區分
- * - 人工固定點依單點／雙點分別回傳單環或雙環圖示
- * - 無固定點回傳 "none"
  */
 function resolveAnchorIcon(wf) {
-  if (wf.anchorCategory === "none") return "none";
-  if (wf.anchorCategory === "natural") return "tree";
-  return wf.anchorDetail === "單點" ? "single-bolt" : "double-bolt";
+  if (wf.anchorCategory === 'none') return 'none'
+  if (wf.anchorCategory === 'natural') return 'tree'
+  return wf.anchorDetail === '單點' ? 'single-bolt' : 'double-bolt'
 }
 
 /**
  * 組合瀑布簡潔固定點文字（岸別已在第一行括弧標示，這裡不重複）
  */
 function formatAnchorSubText(wf) {
-  if (wf.anchorCategory === "none") return "無固定點";
-  if (wf.anchorCategory === "natural") {
-    return `天然·${wf.anchorDetail || "繞樹"}`;
+  if (wf.anchorCategory === 'none') return '無固定點'
+  if (wf.anchorCategory === 'natural') {
+    return `天然·${wf.anchorDetail || '繞樹'}`
   }
-  return `人工${wf.anchorDetail || "雙點"}`;
+  return `人工${wf.anchorDetail || '雙點'}`
 }
 
 /**
  * 產生平滑水潭凹槽與水波紋的 SVG 路徑
  */
 function createWaterPoolGraphic(x1, y1, x2, y2, waterCfg) {
-  const midX = (x1 + x2) / 2;
-  const maxY = Math.max(y1, y2);
-  const bottomY = maxY + waterCfg.depthPx;
-  const basinPath = `M ${x1} ${y1} Q ${midX} ${bottomY + 6}, ${x2} ${y2} Z`;
+  const midX = (x1 + x2) / 2
+  const maxY = Math.max(y1, y2)
+  const bottomY = maxY + waterCfg.depthPx
+  const basinPath = `M ${x1} ${y1} Q ${midX} ${bottomY + 6}, ${x2} ${y2} Z`
 
   // 繪製水潭中央柔和雙波紋
-  const span = Math.max(18, (x2 - x1) * 0.56);
-  const wx1 = midX - span / 2;
-  const wy = maxY + Math.min(6, waterCfg.depthPx * 0.32);
-  const q = span / 4;
+  const span = Math.max(18, (x2 - x1) * 0.56)
+  const wx1 = midX - span / 2
+  const wy = maxY + Math.min(6, waterCfg.depthPx * 0.32)
+  const q = span / 4
   const wavePath = `M ${wx1} ${wy} Q ${wx1 + q} ${wy - 2.5}, ${
     wx1 + q * 2
-  } ${wy} T ${wx1 + q * 4} ${wy}`;
+  } ${wy} T ${wx1 + q * 4} ${wy}`
 
   return {
     basinPath,
     wavePath,
     fill: waterCfg.fill,
-    opacity: waterCfg.opacity
-  };
+    opacity: waterCfg.opacity,
+  }
 }
 
 /**
  * 建立一張新圖紙的空白草稿
  */
 function createPageDraft(pageIndex, cfg) {
-  const startY = pageIndex === 0 ? 148 : 102;
-  const hasPrev = pageIndex > 0;
-  const startX = cfg.startX;
-  const curX = hasPrev ? startX + 34 : startX;
+  const startY = pageIndex === 0 ? 148 : 102
+  const minSafeTopY = pageIndex === 0 ? 118 : 74
+  const hasPrev = pageIndex > 0
+  const startX = cfg.startX
+  const curX = hasPrev ? startX + 34 : startX
   const pathCommands = hasPrev
     ? [`M ${startX} ${startY}`, `L ${curX} ${startY}`]
-    : [`M ${startX} ${startY}`];
+    : [`M ${startX} ${startY}`]
 
   return {
     pageIndex,
     width: cfg.pageWidth,
+    minSafeTopY,
     startX,
     startY,
     curX,
     curY: startY,
+    minTopY: startY - 26,
     maxBottomY: startY + 120,
     hasPrev,
     hasNext: false,
@@ -1033,167 +1244,273 @@ function createPageDraft(pageIndex, cfg) {
     pathCommands,
     pools: [],
     segmentItems: [],
-    waterfalls: []
-  };
+    waterfalls: [],
+  }
 }
 
 /**
- * 結算單張圖紙的最終高度與路徑資料
+ * 結算單張圖紙的最終高度、頂部平移偏移與路徑資料
  */
 function finalizePage(draft, hasNext) {
-  draft.hasNext = hasNext;
-  const height = Math.max(360, Math.ceil(draft.maxBottomY + 34));
+  draft.hasNext = hasNext
+  const contentOffsetY = Math.max(0, Math.ceil(draft.minSafeTopY - draft.minTopY))
+  const height = Math.max(360, Math.ceil(draft.maxBottomY + contentOffsetY + 34))
+
+  const nextFitsOnRight = draft.curX + 60 <= draft.width - 10
+  const nextLabelX = nextFitsOnRight ? draft.curX + 8 : draft.width - 14
+  const nextLabelY = nextFitsOnRight ? draft.curY + 4 : draft.curY - 12
+  const nextLabelAnchor = nextFitsOnRight ? 'start' : 'end'
 
   return {
     width: draft.width,
     height,
+    contentOffsetY,
     startX: draft.startX,
     startY: draft.startY,
     endX: draft.curX,
     endY: draft.curY,
+    nextLabelX,
+    nextLabelY,
+    nextLabelAnchor,
     hasPrev: draft.hasPrev,
     hasNext: draft.hasNext,
-    profilePath: draft.pathCommands.join(" "),
+    profilePath: draft.pathCommands.join(' '),
     pools: draft.pools,
     segmentItems: draft.segmentItems,
-    waterfalls: draft.waterfalls
-  };
+    waterfalls: draft.waterfalls,
+  }
 }
 
 /**
  * 將路段的所有路況選項轉為排列整齊的向量圖示陣列
- * 若同時有水深達「深潭」且未勾選深潭游泳／跳水，會自動補上水波圖示強化視覺
+ * 爬升路段略過深潭自動補圖，避免與無水設定衝突
  */
-function buildSegmentIcons(seg, midX, midY) {
-  const icons = [];
-  (seg.terrains || []).forEach((t) => {
-    const kind = TERRAIN_ICON_MAP[t];
-    if (!kind) return;
+function buildSegmentIcons(seg, centerX, anchorY, isAscent = false) {
+  const icons = []
+  ;(seg.terrains || []).forEach((t) => {
+    const kind = TERRAIN_ICON_MAP[t]
+    if (!kind) return
+    let badge = ''
+    if (t === '跳水' && seg.jumpHeight) {
+      badge = `${seg.jumpHeight}m`
+    } else if (t === '營地' && seg.campTents) {
+      badge = `${seg.campTents}頂`
+    }
     icons.push({
       kind,
-      badge: t === "跳水" && seg.jumpHeight ? `${seg.jumpHeight}m` : ""
-    });
-  });
+      badge,
+    })
+  })
 
-  // 即使沒特別勾地形，只要水深選到深潭也放上泳池波紋圖示
   if (
-    seg.waterDepth === "swim" &&
-    !icons.some((ic) => ic.kind === "swim" || ic.kind === "jump")
+    !isAscent &&
+    seg.waterDepth === 'swim' &&
+    !icons.some((ic) => ic.kind === 'swim' || ic.kind === 'jump')
   ) {
-    icons.push({ kind: "swim", badge: "" });
+    icons.push({ kind: 'swim', badge: '' })
   }
 
-  const spacing = 30;
-  const totalW = Math.max(0, (icons.length - 1) * spacing);
+  const spacing = 30
+  const totalW = Math.max(0, (icons.length - 1) * spacing)
   return icons.map((ic, idx) => ({
     ...ic,
-    x: midX - totalW / 2 + idx * spacing,
-    y: midY - 14
-  }));
+    x: centerX - totalW / 2 + idx * spacing,
+    y: anchorY,
+  }))
+}
+
+/**
+ * 預估加入下一節點後的實際頁面底部位置（含爬升導致的整體下移量）
+ */
+function wouldOverflowPage(draft, cfg, neededRightX, nextTopY, nextBottomY) {
+  if (draft.nodeCount === 0) return false
+  if (draft.curX + neededRightX > cfg.maxDrawX) return true
+  const mergedMinTop = Math.min(draft.minTopY, nextTopY)
+  const mergedMaxBottom = Math.max(draft.maxBottomY, nextBottomY)
+  const nextOffset = Math.max(0, Math.ceil(draft.minSafeTopY - mergedMinTop))
+  return mergedMaxBottom + nextOffset > cfg.maxDrawY
 }
 
 /**
  * 核心自動排版與分頁引擎：
  * 依序走訪所有未隱藏的「路段」與「瀑布」，用圓滑貝茲曲線銜接，
- * 僅在真正超出單張寬度或最大垂直空間時才換到下一張圖紙。
+ * 支援斜向上爬升並自動平移畫面避免裁切，超出單張空間時自動換頁。
  */
 const pages = computed(() => {
-  const list = visibleItems.value;
-  if (list.length === 0) return [];
+  const list = visibleItems.value
+  if (list.length === 0) return []
 
-  const cfg = sheetConfig.value;
-  const finishedPages = [];
-  let current = createPageDraft(0, cfg);
-  let wfCounter = 0;
+  const cfg = sheetConfig.value
+  const finishedPages = []
+  let current = createPageDraft(0, cfg)
+  let wfCounter = 0
+  let prevWasTraverse = false
 
   /**
    * 內部輔助函式：結算當前圖紙並開啟下一張新圖紙
    */
   function turnToNextPage() {
-    finishedPages.push(finalizePage(current, true));
-    current = createPageDraft(finishedPages.length, cfg);
+    finishedPages.push(finalizePage(current, true))
+    current = createPageDraft(finishedPages.length, cfg)
   }
 
   list.forEach((item) => {
-    // ===== 分支 A：繪製「路段」 =====
-    if (item.type === "segment") {
-      const segW = getSegmentWidthPx(item.lengthLevel);
-      const hasSlide = (item.terrains || []).includes("滑瀑");
-      const hasDownclimb = (item.terrains || []).includes("徒手下攀");
-      const hasEscape = (item.terrains || []).includes("高繞／撤退點");
-      const dy = hasSlide ? 30 : hasDownclimb ? 24 : 8;
+    // ===== 分支 A：繪製「路段」（平緩／緩下 或 上切／爬升） =====
+    if (item.type === 'segment') {
+      const baseSegW = getSegmentWidthPx(item.lengthLevel)
+      const isAscent = item.slope === 'ascent'
+      const ascentMeters = Math.max(0, Number(item.ascentHeight) || 0)
+      const hasSlide = !isAscent && (item.terrains || []).includes('滑瀑')
+      const hasDownclimb = !isAscent && (item.terrains || []).includes('徒手下攀')
+      const hasEscape = (item.terrains || []).includes('高繞／撤退點')
 
+      // 爬升採視覺上限比例（36px ~ 115px），讓開頭大幅上切時仍保有瀑布比例
+      const dy = isAscent
+        ? -Math.max(36, Math.min(115, ascentMeters > 0 ? 26 + ascentMeters * 0.65 : 42))
+        : hasSlide
+          ? 30
+          : hasDownclimb
+            ? 24
+            : 8
+
+      // 若右側剩餘空間略小於預設段寬但仍足夠容納，微幅收斂段寬以填滿圖紙右側空白
+      let segW = baseSegW
+      const remainingX = cfg.maxDrawX - current.curX
       if (
         current.nodeCount > 0 &&
-        (current.curX + segW > cfg.maxDrawX || current.curY + dy > cfg.maxDrawY)
+        segW > remainingX &&
+        remainingX >= 72 &&
+        remainingX >= baseSegW * 0.65
       ) {
-        turnToNextPage();
+        segW = Math.floor(remainingX)
       }
 
-      const x0 = current.curX;
-      const y0 = current.curY;
-      const x1 = x0 + segW;
-      const y1 = y0 + dy;
+      const estimatedTopY = Math.min(current.curY, current.curY + dy) - (isAscent ? 52 : 34)
+      const estimatedBottomY = Math.max(current.curY, current.curY + dy) + 56
+
+      if (wouldOverflowPage(current, cfg, segW, estimatedTopY, estimatedBottomY)) {
+        turnToNextPage()
+        segW = baseSegW
+      }
+
+      const x0 = current.curX
+      const y0 = current.curY
+      const x1 = x0 + segW
+      const y1 = y0 + dy
 
       // 依地形繪製圓滑曲線
       if (hasDownclimb) {
         // 兩段平滑小階梯，維持圓潤手感
-        const xm = x0 + segW * 0.5;
-        const ym = y0 + dy * 0.5;
+        const xm = x0 + segW * 0.5
+        const ym = y0 + dy * 0.5
         current.pathCommands.push(
-          `C ${x0 + segW * 0.25} ${y0}, ${x0 + segW * 0.25} ${ym}, ${xm} ${ym}`
-        );
+          `C ${x0 + segW * 0.25} ${y0}, ${x0 + segW * 0.25} ${ym}, ${xm} ${ym}`,
+        )
         current.pathCommands.push(
-          `C ${x0 + segW * 0.75} ${ym}, ${x0 + segW * 0.75} ${y1}, ${x1} ${y1}`
-        );
+          `C ${x0 + segW * 0.75} ${ym}, ${x0 + segW * 0.75} ${y1}, ${x1} ${y1}`,
+        )
       } else {
-        // 柔和 S 型過渡曲線（滑瀑與一般溪床皆極為滑順）
+        // 柔和 S 型過渡曲線（爬升、滑瀑與一般溪床皆滑順銜接）
         current.pathCommands.push(
-          `C ${x0 + segW * 0.4} ${y0}, ${x0 + segW * 0.6} ${y1}, ${x1} ${y1}`
-        );
+          `C ${x0 + segW * 0.4} ${y0}, ${x0 + segW * 0.6} ${y1}, ${x1} ${y1}`,
+        )
       }
 
-      const waterCfg = WATER_DEPTH_MAP[item.waterDepth] || WATER_DEPTH_MAP.dry;
+      // 爬升路段不畫水潭也不顯示水深
+      const waterCfg = isAscent
+        ? WATER_DEPTH_MAP.dry
+        : WATER_DEPTH_MAP[item.waterDepth] || WATER_DEPTH_MAP.dry
+
       if (waterCfg.depthPx > 0) {
-        const px1 = x0 + segW * 0.14;
-        const px2 = x0 + segW * 0.86;
-        const py1 = y0 + dy * 0.14;
-        const py2 = y0 + dy * 0.86;
-        current.pools.push(
-          createWaterPoolGraphic(px1, py1, px2, py2, waterCfg)
-        );
+        const px1 = x0 + segW * 0.14
+        const px2 = x0 + segW * 0.86
+        const py1 = y0 + dy * 0.14
+        const py2 = y0 + dy * 0.86
+        current.pools.push(createWaterPoolGraphic(px1, py1, px2, py2, waterCfg))
       }
 
-      const midX = (x0 + x1) / 2;
-      const midY = (y0 + y1) / 2;
-      const icons = buildSegmentIcons(item, midX, midY);
+      const midX = (x0 + x1) / 2
+      const midY = (y0 + y1) / 2
+
+      // 爬升輔助綠色虛線與高度膠囊
+      let ascentArrowPath = ''
+      let ascentArrowEndX = x1 - 8
+      let ascentArrowEndY = y1 - 10
+      let ascentBadgeText = ''
+      let ascentBadgeWidth = 0
+      let ascentBadgeX = midX
+      let ascentBadgeY = y1 - 22
+
+      if (isAscent) {
+        const ax0 = x0 + 8
+        const ay0 = y0 - 10
+        const ax1 = x1 - 10
+        const ay1 = y1 - 10
+        ascentArrowPath = `M ${ax0} ${ay0} C ${x0 + segW * 0.4} ${ay0}, ${
+          x0 + segW * 0.6
+        } ${ay1}, ${ax1} ${ay1}`
+        ascentArrowEndX = ax1
+        ascentArrowEndY = ay1
+        ascentBadgeText = ascentMeters > 0 ? `↗ +${ascentMeters}m` : '↗ 上切爬升'
+        ascentBadgeWidth = Math.max(58, ascentBadgeText.length * 8 + 18)
+        ascentBadgeX = hasEscape ? x0 + segW * 0.4 : midX
+        ascentBadgeY = y1 - 22
+      }
+
+      const iconAnchorY = isAscent ? y1 - 46 : midY - 14
+      const icons = buildSegmentIcons(item, midX, iconAnchorY, isAscent)
 
       // 只在文字有補充意義時顯示精簡副標（避免圖示與文字過度重複）
-      const subParts = [];
+      const subParts = []
       if (item.terrains.length > 0) {
         subParts.push(
           item.terrains
-            .filter((t) => t !== "高繞／撤退點")
-            .map((t) =>
-              t === "跳水" && item.jumpHeight ? `跳水${item.jumpHeight}m` : t
-            )
-            .join("・")
-        );
+            .filter((t) => t !== '高繞／撤退點')
+            .map((t) => {
+              if (t === '跳水' && item.jumpHeight) return `跳水${item.jumpHeight}m`
+              if (t === '營地' && item.campTents) return `營地${item.campTents}頂`
+              return t
+            })
+            .join('・'),
+        )
       }
       if (waterCfg.label) {
-        subParts.push(waterCfg.label);
+        subParts.push(waterCfg.label)
       }
-      const subText = subParts.filter(Boolean).join("｜");
+      const subText = subParts.filter(Boolean).join('｜')
 
-      const hazardPills = buildHazardPills(item.hazards);
-      const baseY = Math.max(y0, y1) + waterCfg.depthPx;
-      const labelY = baseY + 18;
-      const hazardStartY = subText ? labelY + 18 : baseY + 18;
-      const noteY = hazardStartY + hazardPills.length * 19 + 4;
-      const usedBottomY = noteY + (item.note ? 16 : 6);
-      if (usedBottomY > current.maxBottomY) current.maxBottomY = usedBottomY;
+      const hazardPills = isAscent ? [] : buildHazardPills(item.hazards)
+      const baseY = Math.max(y0, y1) + waterCfg.depthPx
+      const labelY = baseY + 18
+      const hazardStartY = subText ? labelY + 18 : baseY + 18
+      const noteY = hazardStartY + hazardPills.length * 19 + 4
+      const usedBottomY = noteY + (item.note ? 16 : 6)
+      if (usedBottomY > current.maxBottomY) current.maxBottomY = usedBottomY
+
+      let segTopY = Math.min(y0, y1) - 10
+      if (isAscent) {
+        segTopY = Math.min(segTopY, ascentBadgeY - 14)
+      }
+      if (icons.length > 0) {
+        segTopY = Math.min(segTopY, iconAnchorY - 26)
+      }
+      if (hasEscape) {
+        segTopY = Math.min(segTopY, y1 - 46)
+      }
+      if (segTopY < current.minTopY) current.minTopY = segTopY
+
+      const rawEscapeX = isAscent ? Math.max(x0 + 14, x1 - 24) : Math.max(x0 + 12, x1 - 44)
+      const safeEscapeX = Math.min(rawEscapeX, cfg.pageWidth - 78)
 
       current.segmentItems.push({
+        isAscent,
+        ascentArrowPath,
+        ascentArrowEndX,
+        ascentArrowEndY,
+        ascentBadgeText,
+        ascentBadgeWidth,
+        ascentBadgeX,
+        ascentBadgeY,
         midX,
         icons,
         subText,
@@ -1203,202 +1520,370 @@ const pages = computed(() => {
         note: item.note,
         noteY,
         hasEscape,
-        escapeSide: SIDE_SHORT_MAP[item.escapeSide] || "左",
-        escapeX: Math.max(x0 + 12, x1 - 44),
-        escapeBaseY: y1
-      });
+        escapeSide: SIDE_SHORT_MAP[item.escapeSide] || '左',
+        escapeX: safeEscapeX,
+        escapeBaseY: y1,
+      })
 
-      current.curX = x1;
-      current.curY = y1;
-      current.nodeCount += 1;
-      return;
+      current.curX = x1
+      current.curY = y1
+      current.nodeCount += 1
+      return
     }
 
     // ===== 分支 B：繪製「瀑布」 =====
-    wfCounter += 1;
-    const heightMeters = Math.max(1, Number(item.height) || 1);
-    // 平衡瀑高縮放（48px ~ 132px），確保 6~8 座瀑布能完整運用單張紙面
-    const dropPx = Math.max(48, Math.min(132, 34 + heightMeters * 2.6));
-    const dropDx =
-      item.shape === "sloped"
-        ? 74
-        : item.shape === "stepped"
-          ? 68
-          : item.shape === "overhang"
-            ? 38
-            : 46;
+    const isBypass = item.shape === 'bypass'
+    const isTraverse =
+      !isBypass && ((item.techTags || []).includes('橫移') || item.shape === 'traverse')
+    const isRelay = !isBypass && Array.isArray(item.techTags) && item.techTags.includes('中繼站')
 
-    const hasBaseDetails =
-      item.baseWaterDepth !== "dry" || (item.baseHazards?.length || 0) > 0;
-    const landingW = hasBaseDetails ? 58 : 26;
-    const neededRightSpace = Math.max(dropDx + landingW, dropDx + 135);
-
-    if (
-      current.nodeCount > 0 &&
-      (current.curX + neededRightSpace > cfg.maxDrawX ||
-        current.curY + dropPx > cfg.maxDrawY)
-    ) {
-      turnToNextPage();
+    if (isRelay) {
+      // 中繼站：與前一座瀑布同名不累加
+      if (wfCounter === 0) wfCounter = 1
+      prevWasTraverse = false
+    } else if (isTraverse) {
+      // 橫移：與下一座瀑布同名（先啟用下一座瀑布編號，若前一段已為橫移則沿用）
+      if (!prevWasTraverse || wfCounter === 0) {
+        wfCounter += 1
+      }
+      prevWasTraverse = true
+    } else if (isBypass) {
+      wfCounter += 1
+      prevWasTraverse = false
+    } else {
+      // 一般瀑布：若前一段為橫移則沿用同編號，否則累加
+      if (!prevWasTraverse || wfCounter === 0) {
+        wfCounter += 1
+      }
+      prevWasTraverse = false
     }
 
-    const lipX = current.curX;
-    const lipY = current.curY;
-    const dropEndX = lipX + dropDx;
-    const dropEndY = lipY + dropPx;
+    const subPitchLabels = []
+    if (isTraverse) subPitchLabels.push('橫移')
+    if (isRelay) subPitchLabels.push('中繼站')
+    const wfTitle =
+      subPitchLabels.length > 0 ? `W${wfCounter} ${subPitchLabels.join('・')}` : `W${wfCounter}`
+    const heightMeters = Math.max(1, Number(item.height) || 1)
+    // 平衡瀑高縮放（44px ~ 116px），讓陡峭路線在單張紙面上充分往右展開再換頁
+    const dropPx = Math.max(44, Math.min(116, 30 + heightMeters * 2.3))
+    const traverseW = isTraverse ? 48 : 0
+    const dropWallDx =
+      item.shape === 'vegetated-slope'
+        ? 80
+        : item.shape === 'sloped'
+          ? 74
+          : item.shape === 's-curve'
+            ? 72
+            : item.shape === 'stepped'
+              ? 68
+              : item.shape === 'vegetated-rock'
+                ? 52
+                : item.shape === 'overhang'
+                  ? 38
+                  : isBypass
+                    ? 48
+                    : 46
+    const dropDx = traverseW + dropWallDx
+
+    const hasBaseDetails =
+      !isBypass && (item.baseWaterDepth !== 'dry' || (item.baseHazards?.length || 0) > 0)
+    const landingW = hasBaseDetails ? 58 : 26
+    // 以瀑布實際水平跨距計算換頁門檻（右側文字靠邊時自動避讓，不再預扣過寬空白）
+    const neededRightSpace = dropDx + landingW + 8
+
+    const estimatedWfTopY = current.curY - 28
+    const estimatedWfBottomY = current.curY + dropPx + 48
+
+    if (wouldOverflowPage(current, cfg, neededRightSpace, estimatedWfTopY, estimatedWfBottomY)) {
+      turnToNextPage()
+    }
+
+    const lipX = current.curX
+    const lipY = current.curY
+    const dropStartX = lipX + traverseW
+    const dropEndX = dropStartX + dropWallDx
+    const dropEndY = lipY + dropPx
+
+    const wallDecors = []
+    let soilAccentPath = ''
+    let sWaterPath = ''
+    let traverseLine = null
+
+    if (isTraverse) {
+      // 先繪製水平橫移岩階，再銜接垂降段
+      current.pathCommands.push(`L ${dropStartX} ${lipY}`)
+      const tStartX = lipX + 5
+      const tEndX = dropStartX - 3
+      const tY = lipY - 8
+      const tMidX = (tStartX + tEndX) / 2
+      traverseLine = {
+        startX: tStartX,
+        y: tY,
+        midX: tMidX,
+        path: `M ${tStartX} ${tY} Q ${tMidX} ${tY + 4}, ${tEndX} ${tY}`,
+        arrowX: tEndX - 2,
+        arrowY: tY + 0.5,
+      }
+    }
 
     // 繪製圓滑瀑布曲線（仿手繪 S 曲線）
-    if (item.shape === "overhang") {
+    if (item.shape === 'overhang') {
       current.pathCommands.push(
-        `C ${lipX + 26} ${lipY}, ${lipX + 4} ${lipY + dropPx * 0.62}, ${
-          dropEndX
-        } ${dropEndY}`
-      );
-    } else if (item.shape === "stepped") {
-      const midX = lipX + dropDx * 0.5;
-      const midY = lipY + dropPx * 0.48;
+        `C ${dropStartX + 26} ${lipY}, ${dropStartX + 4} ${lipY + dropPx * 0.62}, ${dropEndX} ${dropEndY}`,
+      )
+    } else if (item.shape === 's-curve') {
+      // S瀑：連續雙折彎曲水道曲線 ＋ 藍色 S 型水流線
+      const midX = dropStartX + dropWallDx * 0.5
+      const midY = lipY + dropPx * 0.5
       current.pathCommands.push(
-        `C ${lipX + dropDx * 0.28} ${lipY}, ${lipX + dropDx * 0.22} ${midY}, ${
-          midX
-        } ${midY}`
-      );
+        `C ${dropStartX + dropWallDx * 0.42} ${lipY + dropPx * 0.04}, ${dropStartX + dropWallDx * 0.18} ${
+          lipY + dropPx * 0.42
+        }, ${midX} ${midY}`,
+      )
       current.pathCommands.push(
-        `C ${lipX + dropDx * 0.78} ${midY}, ${lipX + dropDx * 0.72} ${
+        `C ${dropStartX + dropWallDx * 0.82} ${lipY + dropPx * 0.58}, ${dropStartX + dropWallDx * 0.58} ${
+          lipY + dropPx * 0.96
+        }, ${dropEndX} ${dropEndY}`,
+      )
+      const wx = 6
+      sWaterPath = `M ${dropStartX + wx} ${lipY + 2} C ${dropStartX + dropWallDx * 0.42 + wx} ${
+        lipY + dropPx * 0.04
+      }, ${dropStartX + dropWallDx * 0.18 + wx} ${lipY + dropPx * 0.42}, ${midX + wx} ${midY} C ${
+        dropStartX + dropWallDx * 0.82 + wx
+      } ${lipY + dropPx * 0.58}, ${dropStartX + dropWallDx * 0.58 + wx} ${
+        lipY + dropPx * 0.96
+      }, ${dropEndX + wx - 2} ${dropEndY - 2}`
+    } else if (item.shape === 'stepped') {
+      const midX = dropStartX + dropWallDx * 0.5
+      const midY = lipY + dropPx * 0.48
+      current.pathCommands.push(
+        `C ${dropStartX + dropWallDx * 0.28} ${lipY}, ${dropStartX + dropWallDx * 0.22} ${midY}, ${midX} ${midY}`,
+      )
+      current.pathCommands.push(
+        `C ${dropStartX + dropWallDx * 0.78} ${midY}, ${dropStartX + dropWallDx * 0.72} ${
           dropEndY
-        }, ${dropEndX} ${dropEndY}`
-      );
+        }, ${dropEndX} ${dropEndY}`,
+      )
     } else {
-      // 垂直壁與斜瀑皆採用圓滑平切進出的 S 曲線
-      current.pathCommands.push(
-        `C ${lipX + dropDx * 0.56} ${lipY}, ${lipX + dropDx * 0.44} ${
-          dropEndY
-        }, ${dropEndX} ${dropEndY}`
-      );
+      // 垂直壁、橫移垂降、植被岩壁、土坡植被、斜瀑皆採用圓滑平切進出的 S 曲線
+      const cp1 = { x: dropStartX + dropWallDx * 0.56, y: lipY }
+      const cp2 = { x: dropStartX + dropWallDx * 0.44, y: dropEndY }
+      current.pathCommands.push(`C ${cp1.x} ${cp1.y}, ${cp2.x} ${cp2.y}, ${dropEndX} ${dropEndY}`)
+
+      // 植被岩壁／土坡植被：沿著曲線自動點綴草叢與土坡紋理
+      if (item.shape === 'vegetated-rock' || item.shape === 'vegetated-slope') {
+        const p0 = { x: dropStartX, y: lipY }
+        const p3 = { x: dropEndX, y: dropEndY }
+        const isSlope = item.shape === 'vegetated-slope'
+        const tList = isSlope
+          ? dropPx >= 82
+            ? [0.24, 0.46, 0.68, 0.86]
+            : [0.28, 0.56, 0.82]
+          : dropPx >= 82
+            ? [0.28, 0.55, 0.8]
+            : [0.35, 0.72]
+
+        tList.forEach((t) => {
+          const pt = evalCubicBezier(p0, cp1, cp2, p3, t)
+          wallDecors.push({
+            kind: isSlope ? 'slope-tuft' : 'rock-tuft',
+            x: pt.x,
+            y: pt.y,
+          })
+        })
+
+        if (isSlope) {
+          soilAccentPath = `M ${dropStartX - 4} ${lipY + 5} C ${cp1.x - 5} ${
+            cp1.y + 6
+          }, ${cp2.x - 5} ${cp2.y + 4}, ${dropEndX - 4} ${dropEndY + 4}`
+        }
+      }
     }
 
     // 瀑底小段平緩收尾（預留水潭與標籤空間）
-    const baseEndX = dropEndX + landingW;
-    current.pathCommands.push(`L ${baseEndX} ${dropEndY}`);
+    const baseEndX = dropEndX + landingW
+    current.pathCommands.push(`L ${baseEndX} ${dropEndY}`)
 
-    const baseWaterCfg =
-      WATER_DEPTH_MAP[item.baseWaterDepth] || WATER_DEPTH_MAP.dry;
+    const baseWaterCfg = isBypass
+      ? WATER_DEPTH_MAP.dry
+      : WATER_DEPTH_MAP[item.baseWaterDepth] || WATER_DEPTH_MAP.dry
     if (baseWaterCfg.depthPx > 0) {
       current.pools.push(
-        createWaterPoolGraphic(
-          dropEndX - 4,
-          dropEndY,
-          baseEndX,
-          dropEndY,
-          baseWaterCfg
-        )
-      );
+        createWaterPoolGraphic(dropEndX - 4, dropEndY, baseEndX, dropEndY, baseWaterCfg),
+      )
     }
 
-    // 垂降虛線順著瀑布右側微彎落下
-    const rStartX = lipX + 18;
-    const rStartY = lipY + 2;
-    const rEndX = dropEndX + 8;
-    const rEndY = dropEndY - 5;
+    // 垂降虛線順著瀑布右側微彎落下（高繞改畫綠色弧形繞道線）
+    const rStartX = dropStartX + (isTraverse ? 14 : 18)
+    const rStartY = lipY + 2
+    const rEndX = dropEndX + 8
+    const rEndY = dropEndY - 5
     const rappelPath = `M ${rStartX} ${rStartY} C ${
-      rStartX + dropDx * 0.45
-    } ${rStartY + 8}, ${rEndX - 6} ${rEndY - 12}, ${rEndX} ${rEndY}`;
+      rStartX + dropWallDx * 0.45
+    } ${rStartY + 8}, ${rEndX - 6} ${rEndY - 12}, ${rEndX} ${rEndY}`
 
-    const baseHazards = buildHazardPills(item.baseHazards);
-    const baseLabelY = dropEndY + baseWaterCfg.depthPx + 18;
-    const baseHazardY = baseLabelY + (baseWaterCfg.label ? 18 : 4);
-    const wfBottomY = baseHazardY + baseHazards.length * 19 + 8;
-    if (wfBottomY > current.maxBottomY) current.maxBottomY = wfBottomY;
+    const bypassLine = isBypass
+      ? {
+          path: `M ${lipX + 6} ${lipY - 4} C ${lipX + 26} ${lipY - 26}, ${dropEndX + 18} ${
+            lipY + dropPx * 0.22
+          }, ${dropEndX + 12} ${dropEndY - 6}`,
+          endX: dropEndX + 12,
+          endY: dropEndY - 6,
+        }
+      : null
 
-    const showRappelLine = (item.techTags || []).includes("垂降");
-    const sideShort =
-      item.anchorCategory === "none"
-        ? ""
-        : SIDE_SHORT_MAP[item.anchorSide] || "";
+    const baseHazards = isBypass ? [] : buildHazardPills(item.baseHazards)
+    const baseLabelY = dropEndY + baseWaterCfg.depthPx + 18
+    const baseHazardY = baseLabelY + (baseWaterCfg.label ? 18 : 4)
+    const wfBottomY = baseHazardY + baseHazards.length * 19 + 8
+    if (wfBottomY > current.maxBottomY) current.maxBottomY = wfBottomY
+
+    const showRappelLine = !isBypass && (item.techTags || []).includes('垂降')
+    const bypassSideLabel = item.bypassSide === '右岸' ? '右岸' : '左岸'
+    const sideShort = isBypass
+      ? SIDE_SHORT_MAP[bypassSideLabel]
+      : item.anchorCategory === 'none'
+        ? ''
+        : SIDE_SHORT_MAP[item.anchorSide] || ''
+    const shapeLabel = SHAPE_LABEL_MAP[item.shape] || ''
+    const anchorSubText = isBypass ? `高繞（${bypassSideLabel}）` : formatAnchorSubText(item)
+    const displayTechTags = isBypass
+      ? []
+      : (item.techTags || []).filter((t) => !(isRelay && t === '中繼站') && !(isTraverse && t === '橫移'))
+    const techText = displayTechTags.join(' / ')
+    const anchorX = dropStartX + (isTraverse ? 6 : 10)
+
+    // 動態計算瀑布資訊列位置：靠近右邊界時自動微調或改置於固定點上方靠右對齊，避免裁切
+    const line1W =
+      estimateVisualTextWidth(`${wfTitle} · ${heightMeters}m`, 14) +
+      (sideShort ? estimateVisualTextWidth(` (${sideShort})`, 12.5) : 0) +
+      (shapeLabel ? estimateVisualTextWidth(` ${shapeLabel}`, 11) : 0)
+    const line2W =
+      estimateVisualTextWidth(anchorSubText, 11) +
+      (techText ? estimateVisualTextWidth(` ${techText}`, 11) : 0)
+    const line3W = estimateVisualTextWidth(item.note, 10.5)
+    const estInfoW = Math.max(line1W, line2W, line3W, 76)
+
+    const rightMarginLimit = cfg.pageWidth - 14
+    let infoX = dropStartX + Math.max(30, dropWallDx * 0.58) + (isBypass ? 14 : 8)
+    let infoY = lipY + 4
+    let infoAnchor = 'start'
+
+    if (infoX + estInfoW > rightMarginLimit) {
+      const shiftedX = rightMarginLimit - estInfoW
+      if (shiftedX >= anchorX + 18) {
+        infoX = shiftedX
+      } else {
+        infoAnchor = 'end'
+        infoX = rightMarginLimit
+        infoY = lipY - (item.note ? 60 : 44)
+      }
+    }
+
+    const wfTopY = Math.min(lipY - (isBypass ? 30 : 26), infoY - 16)
+    if (wfTopY < current.minTopY) current.minTopY = wfTopY
+
+    const maxBaseHazardHalfW = baseHazards.reduce((m, hz) => Math.max(m, hz.width / 2), 28)
+    const safeBaseCenterX = Math.min(
+      dropEndX + landingW / 2,
+      cfg.pageWidth - 14 - maxBaseHazardHalfW,
+    )
 
     current.waterfalls.push({
+      uid: item.id || `wf-${wfCounter}-${current.nodeCount}`,
       wfNum: wfCounter,
+      wfTitle,
+      isRelay,
       height: heightMeters,
-      shapeLabel: SHAPE_LABEL_MAP[item.shape] || "",
+      isBypass,
+      bypassLine,
+      shapeLabel,
+      traverseLine,
+      wallDecors,
+      soilAccentPath,
+      sWaterPath,
       anchorCategory: item.anchorCategory,
       anchorIcon: resolveAnchorIcon(item),
-      anchorX: lipX + 10,
+      anchorX,
       anchorY: lipY,
       sideShort,
-      anchorSubText: formatAnchorSubText(item),
-      techText: (item.techTags || []).join(" / "),
+      anchorSubText,
+      techText,
       note: item.note,
       showRappelLine,
       rappelPath,
       rappelEndX: rEndX,
       rappelEndY: rEndY,
-      infoX: lipX + Math.max(30, dropDx * 0.52) + 8,
-      infoY: lipY + 4,
-      baseCenterX: dropEndX + landingW / 2,
+      infoX,
+      infoY,
+      infoAnchor,
+      baseCenterX: safeBaseCenterX,
       baseWaterText: baseWaterCfg.label,
       baseLabelY,
       baseHazards,
-      baseHazardY
-    });
+      baseHazardY,
+    })
 
-    current.curX = baseEndX;
-    current.curY = dropEndY;
-    current.nodeCount += 1;
-  });
+    current.curX = baseEndX
+    current.curY = dropEndY
+    current.nodeCount += 1
+  })
 
-  finishedPages.push(finalizePage(current, false));
-  return finishedPages;
-});
+  finishedPages.push(finalizePage(current, false))
+  return finishedPages
+})
 
 /**
  * 將指定頁碼的 SVG 轉成 2 倍高解析 PNG 並下載
  */
 function exportSinglePageAsPng(pageIndex) {
   return new Promise((resolve) => {
-    const svgEl = svgRefs.value[pageIndex];
-    const pageData = pages.value[pageIndex];
+    const svgEl = svgRefs.value[pageIndex]
+    const pageData = pages.value[pageIndex]
     if (!svgEl || !pageData) {
-      resolve();
-      return;
+      resolve()
+      return
     }
 
-    const serializer = new XMLSerializer();
-    const svgString = serializer.serializeToString(svgEl);
+    const serializer = new XMLSerializer()
+    const svgString = serializer.serializeToString(svgEl)
     const svgBlob = new Blob([svgString], {
-      type: "image/svg+xml;charset=utf-8"
-    });
-    const url = URL.createObjectURL(svgBlob);
+      type: 'image/svg+xml;charset=utf-8',
+    })
+    const url = URL.createObjectURL(svgBlob)
 
-    const img = new Image();
+    const img = new Image()
     img.onload = () => {
-      const scale = 2;
-      const canvas = document.createElement("canvas");
-      canvas.width = pageData.width * scale;
-      canvas.height = pageData.height * scale;
+      const scale = 2
+      const canvas = document.createElement('canvas')
+      canvas.width = pageData.width * scale
+      canvas.height = pageData.height * scale
 
-      const ctx = canvas.getContext("2d");
-      ctx.scale(scale, scale);
-      ctx.fillStyle = "#fdfdf9";
-      ctx.fillRect(0, 0, pageData.width, pageData.height);
-      ctx.drawImage(img, 0, 0, pageData.width, pageData.height);
+      const ctx = canvas.getContext('2d')
+      ctx.scale(scale, scale)
+      ctx.fillStyle = '#fdfdf9'
+      ctx.fillRect(0, 0, pageData.width, pageData.height)
+      ctx.drawImage(img, 0, 0, pageData.width, pageData.height)
 
-      URL.revokeObjectURL(url);
+      URL.revokeObjectURL(url)
 
-      const pngUrl = canvas.toDataURL("image/png");
-      const link = document.createElement("a");
-      const safeName = (props.routeInfo.name || "canyon-topo").trim();
-      const suffix = pages.value.length > 1 ? `-P${pageIndex + 1}` : "";
-      link.download = `${safeName}-TOPO${suffix}.png`;
-      link.href = pngUrl;
-      link.click();
-      resolve();
-    };
+      const pngUrl = canvas.toDataURL('image/png')
+      const link = document.createElement('a')
+      const safeName = (props.routeInfo.name || 'canyon-topo').trim()
+      const suffix = pages.value.length > 1 ? `-P${pageIndex + 1}` : ''
+      link.download = `${safeName}-TOPO${suffix}.png`
+      link.href = pngUrl
+      link.click()
+      resolve()
+    }
 
     img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve();
-    };
+      URL.revokeObjectURL(url)
+      resolve()
+    }
 
-    img.src = url;
-  });
+    img.src = url
+  })
 }
 
 /**
@@ -1406,9 +1891,9 @@ function exportSinglePageAsPng(pageIndex) {
  */
 async function exportAllPagesAsPng() {
   for (let i = 0; i < pages.value.length; i++) {
-    await exportSinglePageAsPng(i);
+    await exportSinglePageAsPng(i)
     if (i < pages.value.length - 1) {
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 250))
     }
   }
 }

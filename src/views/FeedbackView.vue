@@ -22,12 +22,15 @@ const STATUS_META = {
 const MAX_IMAGES = 5;
 
 const form = reactive({
+  category: "bug", // "bug" | "feature"
   subject: "",
   page_select: "",
   custom_page: "",
   feature_name: "",
   content: ""
 });
+
+const isFeatureWish = computed(() => form.category === "feature");
 
 const pendingPhotos = ref([]); // [{ id, file, previewUrl, name }]
 const fileInputRef = ref(null);
@@ -71,8 +74,20 @@ const effectivePageName = computed(() => {
   if (form.page_select === "其他頁面") {
     return form.custom_page.trim();
   }
+  if (isFeatureWish.value && !form.page_select.trim()) {
+    return "許願功能";
+  }
   return form.page_select.trim();
 });
+
+function selectCategory(nextCat) {
+  if (form.category === nextCat) return;
+  form.category = nextCat;
+  formError.value = "";
+  if (nextCat === "feature") {
+    form.feature_name = "";
+  }
+}
 
 const statusCounts = computed(() => {
   const counts = {
@@ -260,25 +275,27 @@ async function loadMyReports() {
 async function submitFeedback() {
   formError.value = "";
 
+  const category = form.category === "feature" ? "feature" : "bug";
   const subject = form.subject.trim();
   const pageName = effectivePageName.value;
-  const featureName = form.feature_name.trim();
+  const featureName = category === "feature" ? "" : form.feature_name.trim();
   const content = form.content.trim();
 
   if (!subject) {
-    formError.value = "請填寫回報主題";
+    formError.value = category === "feature" ? "請填寫許願主題" : "請填寫回報主題";
     return;
   }
-  if (!pageName) {
+  if (category === "bug" && !pageName) {
     formError.value = "請選擇或填寫發生問題的頁面";
     return;
   }
-  if (!featureName) {
+  if (category === "bug" && !featureName) {
     formError.value = "請填寫發生問題的功能";
     return;
   }
   if (!content) {
-    formError.value = "請填寫詳細問題內容";
+    formError.value =
+      category === "feature" ? "請填寫你想要的功能說明" : "請填寫詳細問題內容";
     return;
   }
 
@@ -293,12 +310,13 @@ async function submitFeedback() {
       uploadedKeys.push(key);
     }
 
-    submitStepText.value = "送出回報中...";
+    submitStepText.value = category === "feature" ? "送出許願中..." : "送出回報中...";
     const res = await fetch("/api/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify({
+        category,
         subject,
         page_name: pageName,
         feature_name: featureName,
@@ -324,7 +342,11 @@ async function submitFeedback() {
       await loadMyReports();
     }
     filterStatus.value = "all";
-    showToast("已送出意見回報，已加入下方紀錄");
+    showToast(
+      category === "feature"
+        ? "已送出功能許願，已加入下方紀錄"
+        : "已送出意見回報，已加入下方紀錄"
+    );
   } catch (err) {
     formError.value = err.message || "送出失敗，請稍後再試";
   } finally {
@@ -461,6 +483,36 @@ onBeforeUnmount(() => {
       <form class="feedback-form" @submit.prevent="submitFeedback">
         <div class="form-grid">
           <div class="field field-full">
+            <span class="field-label">
+              分類 <span class="req-star">*</span>
+            </span>
+            <div class="category-switch" role="radiogroup" aria-label="回報分類">
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="!isFeatureWish"
+                :class="['cat-switch-btn', { active: !isFeatureWish }]"
+                :disabled="submitting"
+                @click="selectCategory('bug')"
+              >
+                <span class="cat-switch-title">🐛 問題回報</span>
+                <span class="cat-switch-desc">操作異常、錯誤訊息或資料有誤</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="isFeatureWish"
+                :class="['cat-switch-btn is-wish', { active: isFeatureWish }]"
+                :disabled="submitting"
+                @click="selectCategory('feature')"
+              >
+                <span class="cat-switch-title">✨ 許願功能</span>
+                <span class="cat-switch-desc">想要新增的功能或改善點子</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="field field-full">
             <label class="field-label" for="fb-subject">
               主題 <span class="req-star">*</span>
             </label>
@@ -472,29 +524,35 @@ onBeforeUnmount(() => {
               maxlength="100"
               class="text-input"
               :disabled="submitting"
-              placeholder="簡述遇到的問題或建議（例如：百岳上河匯出 Excel 缺少 D0 日期）"
+              :placeholder="
+                isFeatureWish
+                  ? '簡述你想要的新功能（例如：新增登山裝備重量清單、行程支援匯出 PDF）'
+                  : '簡述遇到的問題（例如：百岳上河匯出 Excel 缺少 D0 日期）'
+              "
             />
           </div>
 
-          <div class="field">
+          <div :class="['field', { 'field-full': isFeatureWish }]">
             <label class="field-label" for="fb-page">
-              哪一個頁面 <span class="req-star">*</span>
+              <template v-if="isFeatureWish">相關頁面（選填）</template>
+              <template v-else>哪一個頁面 <span class="req-star">*</span></template>
             </label>
             <select
               id="fb-page"
               v-model="form.page_select"
-              required
+              :required="!isFeatureWish"
               class="text-input"
               :disabled="submitting"
             >
-              <option value="" disabled>請選擇頁面</option>
+              <option v-if="isFeatureWish" value="">全新功能／不限特定頁面</option>
+              <option v-else value="" disabled>請選擇頁面</option>
               <option v-for="opt in PAGE_OPTIONS" :key="opt" :value="opt">
                 {{ opt }}
               </option>
             </select>
           </div>
 
-          <div class="field">
+          <div v-if="!isFeatureWish" class="field">
             <label class="field-label" for="fb-feature">
               哪一個功能有問題 <span class="req-star">*</span>
             </label>
@@ -529,7 +587,8 @@ onBeforeUnmount(() => {
           <div class="field field-full">
             <div class="label-row">
               <label class="field-label" for="fb-content">
-                問題內容說明 <span class="req-star">*</span>
+                {{ isFeatureWish ? "許願功能說明" : "問題內容說明" }}
+                <span class="req-star">*</span>
               </label>
               <span class="char-counter">{{ form.content.length }} / 3000</span>
             </div>
@@ -541,7 +600,11 @@ onBeforeUnmount(() => {
               maxlength="3000"
               class="textarea-input"
               :disabled="submitting"
-              placeholder="請描述操作步驟、原本預期結果與實際發生的錯誤訊息，方便管理員快速排查..."
+              :placeholder="
+                isFeatureWish
+                  ? '請描述你想要什麼功能、平常在什麼情境會用到，以及期待的操作方式...'
+                  : '請描述操作步驟、原本預期結果與實際發生的錯誤訊息，方便管理員快速排查...'
+              "
             ></textarea>
           </div>
 
@@ -609,7 +672,13 @@ onBeforeUnmount(() => {
             class="btn btn-primary"
             :disabled="submitting"
           >
-            {{ submitting ? submitStepText || "送出中..." : "送出意見回報" }}
+            {{
+              submitting
+                ? submitStepText || "送出中..."
+                : isFeatureWish
+                  ? "送出功能許願"
+                  : "送出意見回報"
+            }}
           </button>
         </div>
       </form>
@@ -687,14 +756,35 @@ onBeforeUnmount(() => {
               <span :class="['status-tag', getStatusInfo(rep.status).className]">
                 {{ getStatusInfo(rep.status).label }}
               </span>
+              <span
+                :class="[
+                  'cat-tag',
+                  rep.category === 'feature' ? 'cat-tag-feature' : 'cat-tag-bug'
+                ]"
+              >
+                {{ rep.category === "feature" ? "✨ 許願功能" : "🐛 問題回報" }}
+              </span>
               <h3 class="report-subject">{{ rep.subject }}</h3>
             </div>
             <time class="report-time">{{ rep.created_at }}</time>
           </div>
 
-          <div class="report-meta-tags">
-            <span class="meta-chip">📄 頁面：{{ rep.page_name }}</span>
-            <span class="meta-chip">⚙️ 功能：{{ rep.feature_name }}</span>
+          <div
+            v-if="
+              (rep.page_name && !(rep.category === 'feature' && rep.page_name === '許願功能')) ||
+              rep.feature_name
+            "
+            class="report-meta-tags"
+          >
+            <span
+              v-if="rep.page_name && !(rep.category === 'feature' && rep.page_name === '許願功能')"
+              class="meta-chip"
+            >
+              📄 {{ rep.category === "feature" ? "相關頁面" : "頁面" }}：{{ rep.page_name }}
+            </span>
+            <span v-if="rep.feature_name" class="meta-chip">
+              ⚙️ 功能：{{ rep.feature_name }}
+            </span>
           </div>
 
           <p class="report-content">{{ rep.content }}</p>
@@ -1634,5 +1724,82 @@ onBeforeUnmount(() => {
 
 .page-title-row .page-title {
   margin: 0;
+}
+
+.category-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cat-switch-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cat-switch-btn:hover:not(:disabled) {
+  border-color: #7dd3fc;
+  background: #f0f9ff;
+}
+
+.cat-switch-btn.active {
+  border-color: #0284c7;
+  background: #f0f9ff;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12);
+}
+
+.cat-switch-btn.is-wish.active {
+  border-color: #7c3aed;
+  background: #f5f3ff;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
+}
+
+.cat-switch-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.cat-switch-desc {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.cat-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cat-tag-bug {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.cat-tag-feature {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
+@media (max-width: 520px) {
+  .category-switch {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

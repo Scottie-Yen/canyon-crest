@@ -152,6 +152,7 @@ const filteredFeedbackReports = computed(() => {
     }
     if (!kw) return true;
     const hay = [
+      r.category === "feature" ? "許願功能" : "問題回報",
       r.subject,
       r.page_name,
       r.feature_name,
@@ -991,8 +992,23 @@ onBeforeUnmount(() => {
                   </div>
                 </td>
                 <td class="fb-page-col">
-                  <div class="fb-chip">📄 {{ rep.page_name }}</div>
-                  <div class="fb-feature-text">⚙️ {{ rep.feature_name }}</div>
+                  <div
+                    :class="[
+                      'fb-cat-badge',
+                      rep.category === 'feature' ? 'is-feature' : 'is-bug'
+                    ]"
+                  >
+                    {{ rep.category === "feature" ? "✨ 許願功能" : "🐛 問題回報" }}
+                  </div>
+                  <div
+                    v-if="rep.page_name && !(rep.category === 'feature' && rep.page_name === '許願功能')"
+                    class="fb-chip"
+                  >
+                    📄 {{ rep.page_name }}
+                  </div>
+                  <div v-if="rep.feature_name" class="fb-feature-text">
+                    ⚙️ {{ rep.feature_name }}
+                  </div>
                 </td>
                 <td class="fb-content-col">
                   <div class="fb-subject">{{ rep.subject }}</div>
@@ -1418,12 +1434,32 @@ onBeforeUnmount(() => {
 
         <div class="detail-modal-body">
           <div class="fb-modal-meta">
-            <span class="fb-chip">📄 頁面：{{ feedbackTarget.page_name }}</span>
-            <span class="fb-chip">⚙️ 功能：{{ feedbackTarget.feature_name }}</span>
+            <span
+              :class="[
+                'fb-cat-badge',
+                feedbackTarget.category === 'feature' ? 'is-feature' : 'is-bug'
+              ]"
+            >
+              {{ feedbackTarget.category === "feature" ? "✨ 許願功能" : "🐛 問題回報" }}
+            </span>
+            <span
+              v-if="
+                feedbackTarget.page_name &&
+                !(feedbackTarget.category === 'feature' && feedbackTarget.page_name === '許願功能')
+              "
+              class="fb-chip"
+            >
+              📄 {{ feedbackTarget.category === "feature" ? "相關頁面" : "頁面" }}：{{ feedbackTarget.page_name }}
+            </span>
+            <span v-if="feedbackTarget.feature_name" class="fb-chip">
+              ⚙️ 功能：{{ feedbackTarget.feature_name }}
+            </span>
           </div>
 
           <div class="fb-modal-content-box">
-            <div class="detail-label">問題詳細內容</div>
+            <div class="detail-label">
+              {{ feedbackTarget.category === "feature" ? "許願功能說明" : "問題詳細內容" }}
+            </div>
             <div class="fb-modal-content-text">{{ feedbackTarget.content }}</div>
           </div>
 
@@ -2808,6 +2844,33 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.5;
+}
+
+.fb-cat-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  width: fit-content;
+  margin-bottom: 4px;
+}
+
+.fb-modal-meta .fb-cat-badge {
+  margin-bottom: 0;
+}
+
+.fb-cat-badge.is-bug {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.fb-cat-badge.is-feature {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
 }
 
 @media (max-width: 640px) {

@@ -5951,9 +5951,10 @@ class Default(WorkerEntrypoint):
             CREATE TABLE IF NOT EXISTS feedback_reports (
               id TEXT PRIMARY KEY,
               user_id TEXT NOT NULL,
+              category TEXT NOT NULL DEFAULT 'bug',
               subject TEXT NOT NULL,
               page_name TEXT NOT NULL,
-              feature_name TEXT NOT NULL,
+              feature_name TEXT NOT NULL DEFAULT '',
               content TEXT NOT NULL,
               image_keys_json TEXT NOT NULL DEFAULT '[]',
               status TEXT NOT NULL DEFAULT 'pending',
@@ -5970,6 +5971,12 @@ class Default(WorkerEntrypoint):
         try:
             await self.env.DB.prepare(
                 "ALTER TABLE feedback_reports ADD COLUMN messages_json TEXT NOT NULL DEFAULT '[]'"
+            ).run()
+        except Exception:
+            pass
+        try:
+            await self.env.DB.prepare(
+                "ALTER TABLE feedback_reports ADD COLUMN category TEXT NOT NULL DEFAULT 'bug'"
             ).run()
         except Exception:
             pass
@@ -6030,9 +6037,12 @@ class Default(WorkerEntrypoint):
         if raw_status == "in_progress":
             raw_status = "pending"
         messages = self._extract_feedback_messages(row)
+        raw_category = str(row.get("category") or "bug").strip().lower()
+        category = "feature" if raw_category == "feature" else "bug"
         item = {
             "id": row["id"],
             "user_id": row["user_id"],
+            "category": category,
             "subject": row.get("subject") or "",
             "page_name": row.get("page_name") or "",
             "feature_name": row.get("feature_name") or "",
@@ -6152,7 +6162,8 @@ class Default(WorkerEntrypoint):
 
         result = await self.env.DB.prepare(
             """
-            SELECT f.id, f.user_id, f.subject, f.page_name, f.feature_name,
+            SELECT f.id, f.user_id, COALESCE(f.category, 'bug') AS category,
+                   f.subject, f.page_name, f.feature_name,
                    f.content, f.image_keys_json, f.status,
                    f.admin_reply, f.messages_json, f.replied_by, f.replied_at,
                    f.created_at, f.updated_at,
@@ -6178,6 +6189,8 @@ class Default(WorkerEntrypoint):
         if body is None:
             return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
 
+        raw_category = str(body.get("category", "bug")).strip().lower()
+        category = "feature" if raw_category == "feature" else "bug"
         subject = str(body.get("subject", "")).strip()
         page_name = str(body.get("page_name", "")).strip()
         feature_name = str(body.get("feature_name", "")).strip()
@@ -6185,10 +6198,18 @@ class Default(WorkerEntrypoint):
 
         if not (1 <= len(subject) <= 100):
             return json_response({"ok": False, "error": "主題為必填，且需為 1～100 字"}, 400)
-        if not (1 <= len(page_name) <= 80):
-            return json_response({"ok": False, "error": "請選擇或填寫問題頁面（1～80 字）"}, 400)
-        if not (1 <= len(feature_name) <= 100):
-            return json_response({"ok": False, "error": "請填寫發生問題的功能（1～100 字）"}, 400)
+        if category == "feature":
+            if not page_name:
+                page_name = "許願功能"
+            if len(page_name) > 80:
+                return json_response({"ok": False, "error": "相關頁面不可超過 80 字"}, 400)
+            if len(feature_name) > 100:
+                return json_response({"ok": False, "error": "功能欄位不可超過 100 字"}, 400)
+        else:
+            if not (1 <= len(page_name) <= 80):
+                return json_response({"ok": False, "error": "請選擇或填寫問題頁面（1～80 字）"}, 400)
+            if not (1 <= len(feature_name) <= 100):
+                return json_response({"ok": False, "error": "請填寫發生問題的功能（1～100 字）"}, 400)
         if not (1 <= len(content) <= 3000):
             return json_response({"ok": False, "error": "詳細內容為必填，且需為 1～3000 字"}, 400)
 
@@ -6214,13 +6235,14 @@ class Default(WorkerEntrypoint):
         await self.env.DB.prepare(
             """
             INSERT INTO feedback_reports (
-              id, user_id, subject, page_name, feature_name, content, image_keys_json, status
+              id, user_id, category, subject, page_name, feature_name, content, image_keys_json, status
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
             """
         ).bind(
             report_id,
             user["id"],
+            category,
             subject,
             page_name,
             feature_name,
@@ -6231,7 +6253,8 @@ class Default(WorkerEntrypoint):
         saved = row_to_dict(
             await self.env.DB.prepare(
                 """
-                SELECT f.id, f.user_id, f.subject, f.page_name, f.feature_name,
+                SELECT f.id, f.user_id, COALESCE(f.category, 'bug') AS category,
+                   f.subject, f.page_name, f.feature_name,
                        f.content, f.image_keys_json, f.status,
                        f.admin_reply, f.messages_json, f.replied_by, f.replied_at,
                        f.created_at, f.updated_at,
@@ -6313,7 +6336,8 @@ class Default(WorkerEntrypoint):
         updated = row_to_dict(
             await self.env.DB.prepare(
                 """
-                SELECT f.id, f.user_id, f.subject, f.page_name, f.feature_name,
+                SELECT f.id, f.user_id, COALESCE(f.category, 'bug') AS category,
+                   f.subject, f.page_name, f.feature_name,
                        f.content, f.image_keys_json, f.status,
                        f.admin_reply, f.messages_json, f.replied_by, f.replied_at,
                        f.created_at, f.updated_at,
@@ -6387,7 +6411,8 @@ class Default(WorkerEntrypoint):
         updated = row_to_dict(
             await self.env.DB.prepare(
                 """
-                SELECT f.id, f.user_id, f.subject, f.page_name, f.feature_name,
+                SELECT f.id, f.user_id, COALESCE(f.category, 'bug') AS category,
+                   f.subject, f.page_name, f.feature_name,
                        f.content, f.image_keys_json, f.status,
                        f.admin_reply, f.messages_json, f.replied_by, f.replied_at,
                        f.created_at, f.updated_at,
@@ -6414,7 +6439,8 @@ class Default(WorkerEntrypoint):
 
         result = await self.env.DB.prepare(
             """
-            SELECT f.id, f.user_id, f.subject, f.page_name, f.feature_name,
+            SELECT f.id, f.user_id, COALESCE(f.category, 'bug') AS category,
+                   f.subject, f.page_name, f.feature_name,
                    f.content, f.image_keys_json, f.status,
                    f.admin_reply, f.messages_json, f.replied_by, f.replied_at,
                    f.created_at, f.updated_at,
@@ -6515,7 +6541,8 @@ class Default(WorkerEntrypoint):
         updated = row_to_dict(
             await self.env.DB.prepare(
                 """
-                SELECT f.id, f.user_id, f.subject, f.page_name, f.feature_name,
+                SELECT f.id, f.user_id, COALESCE(f.category, 'bug') AS category,
+                   f.subject, f.page_name, f.feature_name,
                        f.content, f.image_keys_json, f.status,
                        f.admin_reply, f.messages_json, f.replied_by, f.replied_at,
                        f.created_at, f.updated_at,

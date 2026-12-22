@@ -217,9 +217,10 @@ CREATE INDEX IF NOT EXISTS idx_user_weather_history_user ON user_weather_history
 CREATE TABLE IF NOT EXISTS feedback_reports (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'bug',
   subject TEXT NOT NULL,
   page_name TEXT NOT NULL,
-  feature_name TEXT NOT NULL,
+  feature_name TEXT NOT NULL DEFAULT '',
   content TEXT NOT NULL,
   image_keys_json TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'pending',

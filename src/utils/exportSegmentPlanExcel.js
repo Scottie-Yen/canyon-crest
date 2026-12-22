@@ -183,7 +183,7 @@ export async function exportSegmentPlanToExcel({ tripName, days }) {
 
         const vCell = mRow.getCell(valCol);
         vCell.value = safeVal;
-        vCell.numFmt = "0.##";
+        vCell.numFmt = "0.0#";
         vCell.font = { name: "微軟正黑體", size: 10, bold: true };
         vCell.alignment = { vertical: "middle", horizontal: "center" };
         vCell.fill = {
@@ -338,6 +338,28 @@ export async function exportSegmentPlanToExcel({ tripName, days }) {
           pattern: "solid",
           fgColor: { argb: "FFFF6D01" }
         };
+      } else if (row.type === "start" && lastTimeRow !== null) {
+        estCell.value = {
+          formula: `E${lastTimeRow}`,
+          result: lastClockFraction
+        };
+        lastTimeRow = rIdx;
+        estCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "FFFF6D01" }
+        };
+        actCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "FFFF6D01" }
+        };
+        if (prevRowIdx !== null) {
+          actCell.value = {
+            formula: `IF(ISNUMBER(F${prevRowIdx}),F${prevRowIdx},"")`,
+            result: ""
+          };
+        }
       } else if (lastTimeRow !== null && addedMinutes > 0) {
         const nextFrac = (lastClockFraction || 0) + addedMinutes / 1440;
         estCell.value = {

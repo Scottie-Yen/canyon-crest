@@ -998,7 +998,7 @@ onBeforeUnmount(() => {
                       rep.category === 'feature' ? 'is-feature' : 'is-bug'
                     ]"
                   >
-                    {{ rep.category === "feature" ? "✨ 許願功能" : "🐛 問題回報" }}
+                    {{ rep.category === "feature" ? "💡 許願功能" : "🛠️ 問題回報" }}
                   </div>
                   <div
                     v-if="rep.page_name && !(rep.category === 'feature' && rep.page_name === '許願功能')"
@@ -1440,7 +1440,7 @@ onBeforeUnmount(() => {
                 feedbackTarget.category === 'feature' ? 'is-feature' : 'is-bug'
               ]"
             >
-              {{ feedbackTarget.category === "feature" ? "✨ 許願功能" : "🐛 問題回報" }}
+              {{ feedbackTarget.category === "feature" ? "💡 許願功能" : "🛠️ 問題回報" }}
             </span>
             <span
               v-if="

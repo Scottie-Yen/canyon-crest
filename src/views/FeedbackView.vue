@@ -495,7 +495,7 @@ onBeforeUnmount(() => {
                 :disabled="submitting"
                 @click="selectCategory('bug')"
               >
-                <span class="cat-switch-title">🐛 問題回報</span>
+                <span class="cat-switch-title">🛠️ 問題回報</span>
                 <span class="cat-switch-desc">操作異常、錯誤訊息或資料有誤</span>
               </button>
               <button
@@ -506,7 +506,7 @@ onBeforeUnmount(() => {
                 :disabled="submitting"
                 @click="selectCategory('feature')"
               >
-                <span class="cat-switch-title">✨ 許願功能</span>
+                <span class="cat-switch-title">💡 許願功能</span>
                 <span class="cat-switch-desc">想要新增的功能或改善點子</span>
               </button>
             </div>
@@ -762,7 +762,7 @@ onBeforeUnmount(() => {
                   rep.category === 'feature' ? 'cat-tag-feature' : 'cat-tag-bug'
                 ]"
               >
-                {{ rep.category === "feature" ? "✨ 許願功能" : "🐛 問題回報" }}
+                {{ rep.category === "feature" ? "💡 許願功能" : "🛠️ 問題回報" }}
               </span>
               <h3 class="report-subject">{{ rep.subject }}</h3>
             </div>

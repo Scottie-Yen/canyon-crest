@@ -319,25 +319,6 @@
               />
             </label>
 
-            <div class="node-insert-bar">
-              <span class="insert-hint">在此節點下方插入</span>
-              <div class="insert-actions">
-                <button
-                  type="button"
-                  class="btn-insert-segment"
-                  @click="insertSegmentAfter(idx)"
-                >
-                  ＋ 路段
-                </button>
-                <button
-                  type="button"
-                  class="btn-insert-waterfall"
-                  @click="insertWaterfallAfter(idx)"
-                >
-                  ＋ 瀑布
-                </button>
-              </div>
-            </div>
           </div>
 
           <!-- ===== B. 瀑布編輯內容 ===== -->
@@ -487,25 +468,6 @@
               />
             </label>
 
-            <div class="node-insert-bar">
-              <span class="insert-hint">在此節點下方插入</span>
-              <div class="insert-actions">
-                <button
-                  type="button"
-                  class="btn-insert-segment"
-                  @click="insertSegmentAfter(idx)"
-                >
-                  ＋ 路段
-                </button>
-                <button
-                  type="button"
-                  class="btn-insert-waterfall"
-                  @click="insertWaterfallAfter(idx)"
-                >
-                  ＋ 瀑布
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       </div>

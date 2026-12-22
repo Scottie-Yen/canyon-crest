@@ -8,14 +8,6 @@
         <span v-if="currentCloudRecord" class="cloud-active-badge">
           ☁️ 雲端紀錄・{{ currentCloudRecord.author_name }}（{{ currentCloudRecord.updated_at }}）
         </span>
-        <button
-          v-if="currentCloudRecord"
-          type="button"
-          class="btn-header-new"
-          @click="startNewPlan"
-        >
-          ＋ 開新行程
-        </button>
       </div>
       <p class="page-subtitle">
         階段式挑選起點與連接節點，支援拖曳調整行程順序、雲端共享儲存，並可匯出含公式的離線

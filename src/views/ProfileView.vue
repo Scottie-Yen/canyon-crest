@@ -229,7 +229,6 @@ async function handleAvatarChange(event) {
 
   errorMsg.value = "";
   successMsg.value = "";
-  avatarHint.value = "";
   avatarUploading.value = true;
 
   try {
@@ -248,7 +247,6 @@ async function handleAvatarChange(event) {
     if (data.user) {
       updateUser(data.user);
     }
-    avatarHint.value = `已自動裁切並壓縮為 256×256（${formatKB(compressed.size)}），原檔 ${formatKB(file.size)}`;
     successMsg.value = "大頭照已更新。";
   } catch (err) {
     errorMsg.value = err.message || "大頭照上傳失敗";
@@ -274,7 +272,6 @@ async function removeAvatar() {
       throw new Error(data.error || "移除失敗");
     }
     avatarUrl.value = "";
-    avatarHint.value = "";
     if (data.user) {
       updateUser(data.user);
     }
@@ -324,9 +321,8 @@ onMounted(loadProfile);
             <span class="optional-tag">選填</span>
           </div>
           <p class="avatar-desc">
-            系統會自動將圖片置中裁切並壓縮為 256×256 輕量圖檔後上傳，不佔用多餘空間。
+            系統會自動將圖片置中裁切並壓縮為 256×256 輕量圖檔後上傳。
           </p>
-          <p v-if="avatarHint" class="avatar-hint">{{ avatarHint }}</p>
           <div class="avatar-actions">
             <input
               ref="avatarInputRef"

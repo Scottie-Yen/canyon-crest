@@ -182,6 +182,14 @@ const renderedPreview = computed(() =>
   renderSafeMarkdown(editor.content_md || "")
 );
 
+const hasReadingToc = computed(
+  () => Boolean(activeNote.value && renderedReading.value.headings.length > 0)
+);
+
+const showFloatingToolbar = computed(
+  () => !isGuest.value || Boolean(activeNote.value)
+);
+
 // ===== 分享會員搜尋 =====
 const memberById = computed(() => {
   const m = new Map();
@@ -959,6 +967,8 @@ function handleKeydown(event) {
 onMounted(() => {
   if (isGuest.value) {
     activeScope.value = "public";
+  } else {
+    loadShareGroups();
   }
   loadNotes();
   window.addEventListener("keydown", handleKeydown);
@@ -972,7 +982,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="notes-page">
-    <!-- 頁首 -->
+    <!-- 頁首（主要操作已收斂至右側固定垂直置中功能列） -->
     <header class="notes-header">
       <div class="notes-header-copy">
         <div class="page-title-row">
@@ -982,15 +992,6 @@ onBeforeUnmount(() => {
         <p class="page-sub">
           整理登山、溯溪、溪降與搜救技術筆記，支援圖文排版與自動章節目錄，並可彈性設定僅限自己、指定人員／群組或公開分享。
         </p>
-      </div>
-
-      <div v-if="!isGuest && mode === 'read'" class="header-actions">
-        <button type="button" class="btn btn-outline" @click="openGroupModal()">
-          👥 分享群組
-        </button>
-        <button type="button" class="btn btn-primary" @click="startCreateNote">
-          ＋ 新增筆記
-        </button>
       </div>
     </header>
 
@@ -1053,8 +1054,8 @@ onBeforeUnmount(() => {
 
       <p v-if="listError" class="banner banner-error">{{ listError }}</p>
 
-      <!-- 主閱讀工作區（左清單 ＋ 中正文 ＋ 右自動目錄） -->
-      <div class="notes-workspace">
+      <!-- 主閱讀工作區（左清單 ＋ 中正文 ＋ 有標題時自動展開右側目錄） -->
+      <div :class="['notes-workspace', { 'has-toc': hasReadingToc }]">
         <!-- 左欄：筆記清單 -->
         <aside class="notes-list-panel">
           <div v-if="listLoading && notes.length === 0" class="empty-state">
@@ -1146,33 +1147,6 @@ onBeforeUnmount(() => {
                 >
                   {{ formatShareBadgeText(activeNote) }}
                 </span>
-              </div>
-
-              <div class="reader-actions">
-                <button
-                  type="button"
-                  class="btn btn-outline btn-sm"
-                  @click="exportActiveNoteMarkdown"
-                >
-                  匯出 .md
-                </button>
-                <template v-if="activeNote.can_edit && !isGuest">
-                  <button
-                    type="button"
-                    class="btn btn-primary btn-sm"
-                    @click="startEditNote(activeNote)"
-                  >
-                    編輯
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-danger-outline btn-sm"
-                    :disabled="deletingId === activeNote.id"
-                    @click="deleteActiveNote"
-                  >
-                    {{ deletingId === activeNote.id ? "刪除中..." : "刪除" }}
-                  </button>
-                </template>
               </div>
             </div>
 
@@ -1296,24 +1270,6 @@ onBeforeUnmount(() => {
             {{ editor.id ? "編輯技術筆記" : "新增技術筆記" }}
           </h2>
           <span v-if="!editor.id" class="draft-hint">草稿會自動暫存於本機</span>
-        </div>
-        <div class="editor-top-right">
-          <button
-            type="button"
-            class="btn btn-outline"
-            :disabled="saving"
-            @click="cancelEdit"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            class="btn btn-primary"
-            :disabled="saving || uploadingImage"
-            @click="saveNote"
-          >
-            {{ saving ? "儲存中..." : editor.id ? "儲存變更" : "發佈筆記" }}
-          </button>
         </div>
       </div>
 
@@ -1549,7 +1505,7 @@ onBeforeUnmount(() => {
             <button type="button" class="md-tool-btn" title="超連結或影片連結" @click="insertLinkTemplate">🔗 連結</button>
             <button
               type="button"
-              class="md-tool-btn md-tool-primary"
+              class="md-tool-btn"
               :disabled="uploadingImage"
               @click="imageInputRef?.click()"
             >
@@ -1855,6 +1811,248 @@ onBeforeUnmount(() => {
       </div>
     </Teleport>
 
+    <!-- 右側固定垂直置中功能列（手機版自動改為底部橫排） -->
+    <aside v-if="showFloatingToolbar" class="floating-toolbar" aria-label="功能列">
+      <template v-if="mode === 'read'">
+        <!-- 1. 新增筆記（遊客隱藏） -->
+        <button
+          v-if="!isGuest"
+          type="button"
+          class="toolbar-btn toolbar-primary"
+          @click="startCreateNote"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="12" y1="18" x2="12" y2="12" />
+            <line x1="9" y1="15" x2="15" y2="15" />
+          </svg>
+          <span class="mobile-label">新增</span>
+          <span class="toolbar-tooltip">新增技術筆記</span>
+        </button>
+
+        <!-- 2. 常用分享群組管理（遊客隱藏） -->
+        <button
+          v-if="!isGuest"
+          type="button"
+          class="toolbar-btn toolbar-group"
+          @click="openGroupModal()"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          <span v-if="shareGroups.length > 0" class="toolbar-badge">
+            {{ shareGroups.length }}
+          </span>
+          <span class="mobile-label">群組</span>
+          <span class="toolbar-tooltip">
+            管理常用分享群組（{{ shareGroups.length }}）
+          </span>
+        </button>
+
+        <div v-if="!isGuest && activeNote" class="toolbar-divider"></div>
+
+        <!-- 3. 編輯目前筆記（僅作者） -->
+        <button
+          v-if="!isGuest && activeNote?.can_edit"
+          type="button"
+          class="toolbar-btn toolbar-edit"
+          @click="startEditNote(activeNote)"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+          </svg>
+          <span class="mobile-label">編輯</span>
+          <span class="toolbar-tooltip">編輯此篇筆記</span>
+        </button>
+
+        <!-- 4. 匯出 Markdown（所有人皆可） -->
+        <button
+          v-if="activeNote"
+          type="button"
+          class="toolbar-btn toolbar-export"
+          @click="exportActiveNoteMarkdown"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span class="mobile-label">匯出</span>
+          <span class="toolbar-tooltip">匯出 Markdown（.md）</span>
+        </button>
+
+        <!-- 5. 刪除目前筆記（僅作者） -->
+        <button
+          v-if="!isGuest && activeNote?.can_edit"
+          type="button"
+          class="toolbar-btn toolbar-danger"
+          :disabled="deletingId === activeNote.id"
+          @click="deleteActiveNote"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="3 6 5 6 21 6" />
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+            <path d="M10 11v6" />
+            <path d="M14 11v6" />
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+          </svg>
+          <span class="mobile-label">刪除</span>
+          <span class="toolbar-tooltip">
+            {{ deletingId === activeNote.id ? "刪除中..." : "永久刪除此篇筆記" }}
+          </span>
+        </button>
+      </template>
+
+      <template v-else>
+        <!-- 編輯模式：1. 儲存／發佈 -->
+        <button
+          type="button"
+          class="toolbar-btn toolbar-primary"
+          :disabled="saving || uploadingImage"
+          @click="saveNote"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+            <polyline points="17 21 17 13 7 13 7 21" />
+            <polyline points="7 3 7 8 15 8" />
+          </svg>
+          <span class="mobile-label">{{ saving ? "儲存中" : "儲存" }}</span>
+          <span class="toolbar-tooltip">
+            {{ saving ? "儲存中..." : editor.id ? "儲存變更" : "發佈技術筆記" }}
+          </span>
+        </button>
+
+        <!-- 編輯模式：2. 匯入 .md -->
+        <button
+          type="button"
+          class="toolbar-btn toolbar-export"
+          :disabled="saving"
+          @click="mdFileInputRef?.click()"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          <span class="mobile-label">匯入</span>
+          <span class="toolbar-tooltip">從本機匯入 .md 檔</span>
+        </button>
+
+        <!-- 編輯模式：3. 管理分享群組 -->
+        <button
+          type="button"
+          class="toolbar-btn toolbar-group"
+          @click="openGroupModal()"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          <span v-if="shareGroups.length > 0" class="toolbar-badge">
+            {{ shareGroups.length }}
+          </span>
+          <span class="mobile-label">群組</span>
+          <span class="toolbar-tooltip">管理常用分享群組</span>
+        </button>
+
+        <div class="toolbar-divider"></div>
+
+        <!-- 編輯模式：4. 取消並返回清單 -->
+        <button
+          type="button"
+          class="toolbar-btn toolbar-back"
+          :disabled="saving"
+          @click="cancelEdit"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <line x1="19" y1="12" x2="5" y2="12" />
+            <polyline points="12 19 5 12 12 5" />
+          </svg>
+          <span class="mobile-label">返回</span>
+          <span class="toolbar-tooltip">取消並返回筆記清單</span>
+        </button>
+      </template>
+    </aside>
+
     <!-- 底部深色浮動小提示（Toast） -->
     <Transition name="notes-toast-fade">
       <div v-if="toastMessage" class="notes-toast" role="status">
@@ -1869,7 +2067,7 @@ onBeforeUnmount(() => {
 .notes-page {
   max-width: 1380px;
   margin: 0 auto;
-  padding: 20px 20px 48px;
+  padding: 20px 84px 48px 20px;
   color: #0f172a;
 }
 
@@ -2100,12 +2298,16 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-/* 主閱讀三欄工作區 */
+/* 主閱讀工作區（無目錄時 2 欄撐滿，有目錄時自動切 3 欄） */
 .notes-workspace {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 220px;
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.notes-workspace.has-toc {
+  grid-template-columns: 300px minmax(0, 1fr) 220px;
 }
 
 .notes-list-panel {
@@ -3097,12 +3299,6 @@ onBeforeUnmount(() => {
   color: #0369a1;
 }
 
-.md-tool-primary {
-  background: #e0f2fe;
-  border-color: #7dd3fc;
-  color: #0369a1;
-}
-
 .view-mode-switch {
   display: inline-flex;
   border: 1px solid #cbd5e1;
@@ -3421,9 +3617,173 @@ onBeforeUnmount(() => {
   transform: translate(-50%, 14px);
 }
 
+/* ===== 右側固定垂直置中功能列 ===== */
+.floating-toolbar {
+  position: fixed;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px;
+  background-color: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+.toolbar-divider {
+  width: 24px;
+  height: 1px;
+  background-color: #e2e8f0;
+  margin: 2px 0;
+}
+
+.toolbar-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background-color: #f8fafc;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.12s ease;
+  box-sizing: border-box;
+}
+
+.toolbar-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.toolbar-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.toolbar-primary {
+  background-color: #0284c7;
+  color: #ffffff;
+}
+
+.toolbar-primary:hover:not(:disabled) {
+  background-color: #0369a1;
+}
+
+.toolbar-group {
+  background-color: #f5f3ff;
+  color: #6d28d9;
+  border-color: #ddd6fe;
+}
+
+.toolbar-group:hover:not(:disabled) {
+  background-color: #ede9fe;
+}
+
+.toolbar-edit {
+  background-color: #f0f9ff;
+  color: #0369a1;
+  border-color: #bae6fd;
+}
+
+.toolbar-edit:hover:not(:disabled) {
+  background-color: #e0f2fe;
+}
+
+.toolbar-export,
+.toolbar-back {
+  background-color: #f8fafc;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.toolbar-export:hover:not(:disabled),
+.toolbar-back:hover:not(:disabled) {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+.toolbar-danger {
+  background-color: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.toolbar-danger:hover:not(:disabled) {
+  background-color: #fee2e2;
+  border-color: #f87171;
+}
+
+.toolbar-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.toolbar-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background-color: #6d28d9;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
+}
+
+.mobile-label {
+  display: none;
+}
+
+.toolbar-tooltip {
+  position: absolute;
+  right: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%) translateX(4px);
+  background-color: #0f172a;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 5px 10px;
+  border-radius: 8px;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2);
+}
+
+.toolbar-btn:hover .toolbar-tooltip,
+.toolbar-btn:focus-visible .toolbar-tooltip {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
 /* RWD */
 @media (max-width: 1180px) {
-  .notes-workspace {
+  .notes-workspace,
+  .notes-workspace.has-toc {
     grid-template-columns: 270px minmax(0, 1fr);
   }
   .toc-sidebar {
@@ -3435,7 +3795,8 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
-  .notes-workspace {
+  .notes-workspace,
+  .notes-workspace.has-toc {
     grid-template-columns: minmax(0, 1fr);
   }
   .notes-list-panel {
@@ -3456,7 +3817,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 640px) {
   .notes-page {
-    padding: 14px 12px 40px;
+    padding: 14px 12px 84px;
   }
   .note-reader-card {
     padding: 16px 14px 24px;
@@ -3468,6 +3829,57 @@ onBeforeUnmount(() => {
     max-width: none;
     flex-direction: column;
     align-items: stretch;
+  }
+  .floating-toolbar {
+    right: 8px;
+    left: 8px;
+    bottom: 8px;
+    top: auto;
+    transform: none;
+    flex-direction: row;
+    justify-content: center;
+    padding: 6px 8px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+    border-radius: 16px;
+    gap: 6px;
+  }
+  .toolbar-divider {
+    width: 1px;
+    height: 26px;
+    margin: 0 2px;
+  }
+  .toolbar-btn {
+    flex: 1;
+    max-width: 80px;
+    width: auto;
+    height: 44px;
+    padding: 4px 2px;
+    gap: 2px;
+    border-radius: 10px;
+  }
+  .toolbar-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .toolbar-badge {
+    top: -3px;
+    right: 4px;
+    min-width: 16px;
+    height: 16px;
+    font-size: 0.62rem;
+    line-height: 12px;
+  }
+  .mobile-label {
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .toolbar-tooltip {
+    display: none;
+  }
+  .notes-toast {
+    bottom: 72px;
   }
 }
 </style>

@@ -148,7 +148,7 @@ canyon-crest/
 
 ### 4.3 全站統一互動元件與細節慣例
 1. **右側固定垂直置中功能列（`.floating-toolbar`）**：
-   - 凡屬規劃／工作台型頁面（`GpxWorkbenchView`、`TopoView`、`SunriverPlannerView`、`SegmentStatsView`），雲端存取、本機 JSON 匯入／匯出、複製文字、匯出 Excel／GPX／ZIP 等主要操作統一收斂在右側固定垂直置中圖示列（桌機左側浮現深色 tooltip；手機 `<= 640px` 自動轉為底部橫排工具列）。
+   - 凡屬規劃／工作台型頁面（`GpxWorkbenchView`、`TopoView`、`SunriverPlannerView`、`SegmentStatsView`、`TechNotesView`），雲端存取、本機 JSON 匯入／匯出、複製文字、匯出 Excel／GPX／ZIP／MD 與筆記管理等主要操作統一收斂在右側固定垂直置中圖示列（桌機左側浮現深色 tooltip；手機 `<= 640px` 自動轉為底部橫排工具列）。
 2. **底部深色浮動小提示（Toast）**：
    - 操作成功提示（儲存、加入行程、送出回報、結案等）優先使用畫面底部中央深色浮動小提示（`background: #0f172a`、3.5 秒自動消失、附 `✕` 關閉按鈕，必要時附「查看 ↓」捲動按鈕），**不要在表單內塞靜態佔位的綠色長條框**。
 3. **彈跳視窗（Modal）遮罩事件**：

@@ -23,7 +23,61 @@ function isSafeLinkUrl(url) {
   return /^https?:\/\/[^\s"'<>]+$/i.test(s);
 }
 
-function renderInline(rawText) {
+function parseImageMeta(rawAlt) {
+  const parts = String(rawAlt ?? "").split("|");
+  const altText = (parts[0] || "").trim();
+  let widthCss = "";
+  let sizeToken = "";
+  let align = "left"; // "left" | "center" | "right"
+
+  for (let i = 1; i < parts.length; i += 1) {
+    const tok = parts[i].trim().toLowerCase();
+    if (!tok) continue;
+    if (tok === "left" || tok === "center" || tok === "right") {
+      align = tok;
+      continue;
+    }
+    const sizeMatch = tok.match(/^(\d{2,4})(px|%)?$/i);
+    if (sizeMatch) {
+      const num = Number(sizeMatch[1]);
+      const unit = (sizeMatch[2] || "px").toLowerCase();
+      if (unit === "%") {
+        const pct = Math.max(10, Math.min(100, num));
+        widthCss = `${pct}%`;
+        sizeToken = `${pct}%`;
+      } else {
+        const px = Math.max(60, Math.min(1200, num));
+        widthCss = `${px}px`;
+        sizeToken = `${px}`;
+      }
+    }
+  }
+
+  return { altText, widthCss, sizeToken, align };
+}
+
+function buildEditableImageHtml(
+  imgIdx,
+  safeSrc,
+  safeAlt,
+  sizeStyle,
+  editableImages,
+  align = "left",
+  showAlignControls = true
+) {
+  const imgTag = `<img src="${safeSrc}" alt="${safeAlt}" class="md-img" loading="lazy" data-lightbox-src="${safeSrc}"${sizeStyle} />`;
+  if (!editableImages) return imgTag;
+  const alignBar = showAlignControls
+    ? `<span class="md-img-align-bar"><button type="button" class="md-img-align-btn${align === "left" ? " active" : ""}" data-img-index="${imgIdx}" data-align-val="left" title="靠左對齊">左</button><button type="button" class="md-img-align-btn${align === "center" ? " active" : ""}" data-img-index="${imgIdx}" data-align-val="center" title="置中對齊">中</button><button type="button" class="md-img-align-btn${align === "right" ? " active" : ""}" data-img-index="${imgIdx}" data-align-val="right" title="靠右對齊">右</button></span>`
+    : "";
+  const handleCls =
+    align === "right"
+      ? "md-img-resize-handle handle-left"
+      : "md-img-resize-handle";
+  return `<span class="md-img-stage align-${align}" data-img-index="${imgIdx}" data-align="${align}">${alignBar}${imgTag}<span class="${handleCls}" data-resize-handle="1" data-img-index="${imgIdx}" title="拖曳調整圖片大小（雙擊還原原尺寸）"></span><span class="md-img-size-badge" aria-hidden="true"></span></span>`;
+}
+
+function renderInline(rawText, ctx = null) {
   const placeholders = [];
   const hold = (html) => {
     const idx = placeholders.length;
@@ -38,17 +92,29 @@ function renderInline(rawText) {
     hold(`<code class="md-inline-code">${escapeHtml(code)}</code>`)
   );
 
-  // 2. 圖片 ![alt](url)
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, url) => {
+  // 2. 圖片 ![alt](url)（支援 ![說明|240|center](url) 調整大小與位置）
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, rawAlt, url) => {
     const cleanUrl = url.trim();
     if (!isSafeImageUrl(cleanUrl)) {
       return escapeHtml(match);
     }
-    const safeAlt = escapeHtml(alt.trim() || "筆記圖片");
+    const imgIdx = ctx ? ctx.imgIndex++ : 0;
+    const { altText, widthCss, align } = parseImageMeta(rawAlt);
+    const safeAlt = escapeHtml(altText || "筆記圖片");
     const safeSrc = escapeHtml(cleanUrl);
-    return hold(
-      `<span class="md-img-wrap"><img src="${safeSrc}" alt="${safeAlt}" class="md-img" loading="lazy" data-lightbox-src="${safeSrc}" /></span>`
+    const sizeStyle = widthCss
+      ? ` style="width: ${widthCss}; max-width: 100%; max-height: none;"`
+      : "";
+    const inner = buildEditableImageHtml(
+      imgIdx,
+      safeSrc,
+      safeAlt,
+      sizeStyle,
+      Boolean(ctx?.editableImages),
+      align,
+      false
     );
+    return hold(`<span class="md-img-wrap">${inner}</span>`);
   });
 
   // 3. Markdown 超連結 [label](url)
@@ -194,11 +260,15 @@ function parseListLine(line) {
 /**
  * 將 Markdown 轉成安全 HTML，同時回傳自動章節目錄（headings）與純文字摘要
  */
-export function renderSafeMarkdown(markdownText) {
+export function renderSafeMarkdown(markdownText, options = {}) {
   const src = String(markdownText ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = src.split("\n");
   const headings = [];
   const blocks = [];
+  const ctx = {
+    imgIndex: 0,
+    editableImages: Boolean(options?.editableImages)
+  };
 
   let i = 0;
   let headingCounter = 0;
@@ -247,24 +317,39 @@ export function renderSafeMarkdown(markdownText) {
       headingCounter += 1;
       headings.push({ id, level, text: plainTitle });
       blocks.push(
-        `<h${level} id="${id}" class="md-h md-h${level}">${renderInline(rawTitle)}</h${level}>`
+        `<h${level} id="${id}" class="md-h md-h${level}">${renderInline(rawTitle, ctx)}</h${level}>`
       );
       i += 1;
       continue;
     }
 
-    // 4. 單行獨立圖片段落（放大置中呈現更美觀）
+    // 4. 單行獨立圖片段落（支援 ![說明|240|center](url) 縮放、左／中／右對齊與縮排）
     const soloImgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
     if (soloImgMatch && isSafeImageUrl(soloImgMatch[2])) {
-      const rawAlt = soloImgMatch[1].trim();
-      const isGenericAlt = !rawAlt || /^(image|筆記圖片|screenshot)$/i.test(rawAlt);
-      const alt = escapeHtml(rawAlt || "筆記圖片");
+      const imgIdx = ctx.imgIndex++;
+      const imgIndent = getIndentDepth((line.match(/^(\s*)/) || ["", ""])[1]);
+      const indentStyleAttr = buildIndentStyleAttr(imgIndent);
+      const { altText, widthCss, align } = parseImageMeta(soloImgMatch[1]);
+      const isGenericAlt = !altText || /^(image|筆記圖片|screenshot)$/i.test(altText);
+      const alt = escapeHtml(altText || "筆記圖片");
       const srcUrl = escapeHtml(soloImgMatch[2].trim());
+      const sizeStyle = widthCss
+        ? ` style="width: ${widthCss}; max-width: 100%; max-height: none;"`
+        : "";
       const caption = !isGenericAlt
         ? `<figcaption class="md-figcaption">${alt}</figcaption>`
         : "";
+      const inner = buildEditableImageHtml(
+        imgIdx,
+        srcUrl,
+        alt,
+        sizeStyle,
+        ctx.editableImages,
+        align,
+        true
+      );
       blocks.push(
-        `<figure class="md-figure"><img src="${srcUrl}" alt="${alt}" class="md-img" loading="lazy" data-lightbox-src="${srcUrl}" />${caption}</figure>`
+        `<figure class="md-figure md-fig-${align}"${indentStyleAttr}>${inner}${caption}</figure>`
       );
       i += 1;
       continue;
@@ -311,7 +396,7 @@ export function renderSafeMarkdown(markdownText) {
           }
         }
       }
-      const bodyHtml = quoteLines.map((q) => renderInline(q)).join("<br />");
+      const bodyHtml = quoteLines.map((q) => renderInline(q, ctx)).join("<br />");
       blocks.push(
         `<blockquote class="md-quote md-quote-${tone}">${bodyHtml}</blockquote>`
       );
@@ -332,13 +417,13 @@ export function renderSafeMarkdown(markdownText) {
         i += 1;
       }
       const theadHtml = `<thead><tr>${headers
-        .map((h) => `<th>${renderInline(h)}</th>`)
+        .map((h) => `<th>${renderInline(h, ctx)}</th>`)
         .join("")}</tr></thead>`;
       const tbodyHtml = `<tbody>${bodyRows
         .map(
           (row) =>
             `<tr>${headers
-              .map((_, idx) => `<td>${renderInline(row[idx] || "")}</td>`)
+              .map((_, idx) => `<td>${renderInline(row[idx] || "", ctx)}</td>`)
               .join("")}</tr>`
         )
         .join("")}</tbody>`;
@@ -371,7 +456,7 @@ export function renderSafeMarkdown(markdownText) {
           } else {
             markerHtml = `<span class="md-li-dot">${it.marker}</span>`;
           }
-          return `<div class="${cls}"${styleAttr}>${markerHtml}<span class="md-li-body">${renderInline(it.text)}</span></div>`;
+          return `<div class="${cls}"${styleAttr}>${markerHtml}<span class="md-li-body">${renderInline(it.text, ctx)}</span></div>`;
         })
         .join("");
       blocks.push(`<div class="md-list">${listHtml}</div>`);
@@ -405,7 +490,7 @@ export function renderSafeMarkdown(markdownText) {
       const indentCls = baseIndent > 0 ? ` md-indent-${Math.min(5, baseIndent)}` : "";
       const styleAttr = buildIndentStyleAttr(baseIndent);
       blocks.push(
-        `<p class="md-p${indentCls}"${styleAttr}>${paraLines.map((l) => renderInline(l)).join("<br />")}</p>`
+        `<p class="md-p${indentCls}"${styleAttr}>${paraLines.map((l) => renderInline(l, ctx)).join("<br />")}</p>`
       );
     } else {
       i += 1;

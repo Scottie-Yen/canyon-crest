@@ -284,7 +284,7 @@ const renderedReading = computed(() =>
 );
 
 const renderedPreview = computed(() =>
-  renderSafeMarkdown(editor.content_md || "")
+  renderSafeMarkdown(editor.content_md || "", { editableImages: true })
 );
 
 const hasReadingToc = computed(
@@ -1096,7 +1096,8 @@ async function uploadAndInsertImages(fileList) {
       if (!res.ok || !data.ok || !data.url) {
         throw new Error(data.error || "圖片上傳失敗");
       }
-      const alt = (file.name || "筆記圖片").replace(/\.[^.]+$/, "").slice(0, 40) || "筆記圖片";
+      const rawBase = (file.name || "").replace(/\.[^.]+$/, "").trim();
+      const alt = /^(image|screenshot)$/i.test(rawBase) ? "" : rawBase.slice(0, 40);
       snippets.push(`![${alt}](${data.url})`);
     }
     const block = `\n${snippets.join("\n\n")}\n`;
@@ -1371,10 +1372,173 @@ function scrollToHeading(headingId) {
   }
 }
 
+function updateMarkdownImageMeta(targetImgIndex, patch) {
+  const src = String(editor.content_md || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const lines = src.split("\n");
+  let inFence = false;
+  let currentIdx = 0;
+  let updated = false;
+
+  const isSafeUrl = (u) => {
+    const s = String(u || "").trim();
+    return (
+      (s.startsWith("/api/notes/media/notes/images/") && !s.includes("..")) ||
+      /^https?:\/\/[^\s"'<>]+$/i.test(s)
+    );
+  };
+
+  const nextLines = lines.map((line) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence || updated) return line;
+    return line.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (full, rawAlt, url) => {
+      if (!isSafeUrl(url)) return full;
+      const thisIdx = currentIdx;
+      currentIdx += 1;
+      if (thisIdx !== targetImgIndex) return full;
+      updated = true;
+
+      const parts = String(rawAlt || "").split("|");
+      const baseAlt = (parts[0] || "").trim();
+      let curSize = "";
+      let curAlign = "left";
+      for (let i = 1; i < parts.length; i += 1) {
+        const tok = parts[i].trim().toLowerCase();
+        if (tok === "left" || tok === "center" || tok === "right") {
+          curAlign = tok;
+        } else if (/^\d{2,4}(?:px|%)?$/i.test(tok)) {
+          curSize = tok;
+        }
+      }
+
+      const nextSize = patch.size !== undefined ? patch.size : curSize;
+      const nextAlign = patch.align !== undefined ? patch.align : curAlign;
+
+      const tokens = [];
+      if (nextSize) tokens.push(nextSize);
+      if (nextAlign && nextAlign !== "left") tokens.push(nextAlign);
+
+      const nextAlt = tokens.length > 0 ? `${baseAlt}|${tokens.join("|")}` : baseAlt;
+      return `![${nextAlt}](${url})`;
+    });
+  });
+
+  if (updated) {
+    editor.content_md = nextLines.join("\n");
+  }
+}
+
+let activeImgResizeCleanup = null;
+let lastResizeEndedAt = 0;
+
+function stopActiveImgResize() {
+  if (activeImgResizeCleanup) {
+    activeImgResizeCleanup();
+    activeImgResizeCleanup = null;
+  }
+}
+
+function handlePreviewPointerDown(event) {
+  const handle = event.target?.closest?.("[data-resize-handle]");
+  if (!handle) return;
+
+  const stage = handle.closest(".md-img-stage");
+  const imgEl = stage?.querySelector("img");
+  const badgeEl = stage?.querySelector(".md-img-size-badge");
+  const imgIdx = Number(handle.getAttribute("data-img-index"));
+  if (!stage || !imgEl || !Number.isInteger(imgIdx) || imgIdx < 0) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  stopActiveImgResize();
+
+  const startX = event.clientX;
+  const startWidth = imgEl.getBoundingClientRect().width || 240;
+  const containerWidth = stage.closest(".markdown-body")?.clientWidth || 720;
+  const maxWidth = Math.max(160, Math.min(1200, Math.round(containerWidth)));
+  const align = stage.getAttribute("data-align") || "left";
+  const inFigure = Boolean(stage.closest(".md-figure"));
+  const dragMultiplier = inFigure && align === "center" ? 2 : align === "right" ? -1 : 1;
+  let currentWidth = Math.round(startWidth);
+  let moved = false;
+
+  stage.classList.add("is-resizing");
+  if (badgeEl) badgeEl.textContent = `${currentWidth} px`;
+
+  const onMove = (ev) => {
+    const dx = ev.clientX - startX;
+    if (Math.abs(dx) > 2) moved = true;
+    const rawW = startWidth + dx * dragMultiplier;
+    currentWidth = Math.round(Math.max(80, Math.min(maxWidth, rawW)));
+    imgEl.style.width = `${currentWidth}px`;
+    imgEl.style.maxWidth = "100%";
+    imgEl.style.maxHeight = "none";
+    if (badgeEl) badgeEl.textContent = `${currentWidth} px`;
+  };
+
+  const cleanup = () => {
+    stage.classList.remove("is-resizing");
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+    document.body.style.userSelect = "";
+    document.body.style.cursor = "";
+  };
+
+  const onUp = () => {
+    cleanup();
+    activeImgResizeCleanup = null;
+    lastResizeEndedAt = Date.now();
+    if (moved) {
+      updateMarkdownImageMeta(imgIdx, { size: String(currentWidth) });
+    }
+  };
+
+  document.body.style.userSelect = "none";
+  document.body.style.cursor = align === "right" ? "nesw-resize" : "nwse-resize";
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+  activeImgResizeCleanup = cleanup;
+}
+
+function handlePreviewDblClick(event) {
+  const handle = event.target?.closest?.("[data-resize-handle]");
+  if (!handle) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const imgIdx = Number(handle.getAttribute("data-img-index"));
+  if (Number.isInteger(imgIdx) && imgIdx >= 0) {
+    updateMarkdownImageMeta(imgIdx, { size: "" });
+    showToast("已還原圖片原尺寸");
+  }
+}
+
 function handleMarkdownBodyClick(event) {
   const target = event.target;
-  if (target && target.tagName === "IMG") {
-    const src = target.getAttribute("data-lightbox-src") || target.getAttribute("src");
+  if (!target) return;
+  if (Date.now() - lastResizeEndedAt < 200) return;
+
+  const alignBtn = target.closest?.("[data-align-val]");
+  if (alignBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    const imgIdx = Number(alignBtn.getAttribute("data-img-index"));
+    const alignVal = alignBtn.getAttribute("data-align-val") || "left";
+    if (Number.isInteger(imgIdx) && imgIdx >= 0) {
+      updateMarkdownImageMeta(imgIdx, { align: alignVal });
+    }
+    return;
+  }
+
+  if (target.closest?.("[data-resize-handle]")) return;
+
+  const zoomBtn = target.closest?.("[data-lightbox-src]");
+  if (zoomBtn) {
+    const src = zoomBtn.getAttribute("data-lightbox-src") || zoomBtn.getAttribute("src");
     if (src) {
       lightboxUrl.value = src;
     }
@@ -1408,6 +1572,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearToast();
+  stopActiveImgResize();
   window.removeEventListener("keydown", handleKeydown);
 });
 </script>
@@ -2119,10 +2284,14 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="editorViewMode !== 'write'" class="editor-preview-pane">
-            <div class="preview-pane-label">即時預覽（共 {{ renderedPreview.headings.length }} 個章節）</div>
+            <div class="preview-pane-label">
+              即時預覽（共 {{ renderedPreview.headings.length }} 個章節・移到圖片可切左中右對齊與拖曳角落縮放）
+            </div>
             <div
               v-if="editor.content_md.trim()"
               class="markdown-body"
+              @pointerdown="handlePreviewPointerDown"
+              @dblclick="handlePreviewDblClick"
               @click="handleMarkdownBodyClick"
               v-html="renderedPreview.html"
             ></div>
@@ -3437,7 +3606,29 @@ onBeforeUnmount(() => {
 
 .markdown-body :deep(.md-figure) {
   margin: 14px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.markdown-body :deep(.md-figure.md-fig-center) {
+  align-items: center;
   text-align: center;
+}
+
+.markdown-body :deep(.md-figure.md-fig-right) {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.markdown-body :deep(.md-img-wrap) {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: top;
+  margin: 4px 6px 4px 0;
+  max-width: 100%;
 }
 
 .markdown-body :deep(.md-img) {
@@ -3454,6 +3645,150 @@ onBeforeUnmount(() => {
   margin-top: 6px;
   font-size: 0.78rem;
   color: #64748b;
+}
+
+.markdown-body :deep(.md-img-stage) {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  border-radius: 10px;
+}
+
+.markdown-body :deep(.md-img-stage.is-resizing .md-img),
+.markdown-body :deep(.md-img-stage:hover .md-img) {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.markdown-body :deep(.md-img-stage.is-resizing .md-img) {
+  outline-color: #0284c7;
+}
+
+.markdown-body :deep(.md-img-align-bar) {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.25);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+  z-index: 6;
+  white-space: nowrap;
+}
+
+.markdown-body :deep(.md-img-stage:hover .md-img-align-bar) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.markdown-body :deep(.md-img-stage.is-resizing .md-img-align-bar) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.markdown-body :deep(.md-img-align-btn) {
+  border: none;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.markdown-body :deep(.md-img-align-btn:hover) {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.markdown-body :deep(.md-img-align-btn.active) {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.markdown-body :deep(.md-img-resize-handle) {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: #0284c7;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.12s ease;
+  touch-action: none;
+  z-index: 4;
+}
+
+.markdown-body :deep(.md-img-resize-handle.handle-left) {
+  right: auto;
+  left: -6px;
+  cursor: nesw-resize;
+}
+
+.markdown-body :deep(.md-img-resize-handle::after) {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-right: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+}
+
+.markdown-body :deep(.md-img-resize-handle.handle-left::after) {
+  border-right: none;
+  border-left: 2px solid #ffffff;
+}
+
+.markdown-body :deep(.md-img-stage:hover .md-img-resize-handle),
+.markdown-body :deep(.md-img-stage.is-resizing .md-img-resize-handle) {
+  opacity: 1;
+}
+
+.markdown-body :deep(.md-img-resize-handle:hover) {
+  transform: scale(1.12);
+  background: #0369a1;
+}
+
+.markdown-body :deep(.md-img-size-badge) {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  z-index: 5;
+}
+
+.markdown-body :deep(.md-img-stage.is-resizing .md-img-size-badge) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .markdown-body :deep(.md-img-resize-handle) {
+    opacity: 0.9;
+    width: 20px;
+    height: 20px;
+  }
 }
 
 .markdown-body :deep(.md-hr) {

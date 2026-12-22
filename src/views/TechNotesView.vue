@@ -16,6 +16,102 @@ const PRESET_CATEGORIES = [
   "練習項目"
 ];
 
+const UL_STYLE_OPTIONS = [
+  { id: "disc", label: "● 圓點清單（自動換層）", prefix: "- " },
+  { id: "circle", label: "○ 空心圓清單", prefix: "* " },
+  { id: "square", label: "▪ 方塊清單", prefix: "+ " },
+  { id: "todo", label: "☐ 待辦核取方塊", prefix: "- [ ] " },
+  { id: "done", label: "☑ 已完成項目", prefix: "- [x] " }
+];
+
+const OL_STYLE_OPTIONS = [
+  { id: "decimal", label: "1. 2. 3. 阿拉伯數字" },
+  { id: "lower_alpha", label: "a. b. c. 小寫英文" },
+  { id: "upper_alpha", label: "A. B. C. 大寫英文" },
+  { id: "paren_num", label: "(1) (2) 括號數字" },
+  { id: "chinese", label: "一、二、中文數字" },
+  { id: "roman", label: "i. ii. iii. 羅馬數字" }
+];
+
+const ZH_NUMS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+const ROMAN_LOWER = [
+  "",
+  "i",
+  "ii",
+  "iii",
+  "iv",
+  "v",
+  "vi",
+  "vii",
+  "viii",
+  "ix",
+  "x",
+  "xi",
+  "xii",
+  "xiii",
+  "xiv",
+  "xv",
+  "xvi",
+  "xvii",
+  "xviii",
+  "xix",
+  "xx"
+];
+
+function toChineseNumber(n) {
+  if (n <= 0) return "一";
+  if (n < 10) return ZH_NUMS[n];
+  if (n === 10) return "十";
+  if (n < 20) return `十${ZH_NUMS[n % 10]}`;
+  if (n < 100) {
+    const tens = Math.floor(n / 10);
+    const ones = n % 10;
+    return `${ZH_NUMS[tens]}十${ones ? ZH_NUMS[ones] : ""}`;
+  }
+  return String(n);
+}
+
+function formatOrderedMarker(styleId, oneBasedIndex) {
+  const idx = Math.max(1, oneBasedIndex);
+  if (styleId === "lower_alpha") {
+    return `${String.fromCharCode(97 + ((idx - 1) % 26))}. `;
+  }
+  if (styleId === "upper_alpha") {
+    return `${String.fromCharCode(65 + ((idx - 1) % 26))}. `;
+  }
+  if (styleId === "paren_num") {
+    return `(${idx}) `;
+  }
+  if (styleId === "chinese") {
+    return `${toChineseNumber(idx)}、`;
+  }
+  if (styleId === "roman") {
+    return `${ROMAN_LOWER[idx] || idx}. `;
+  }
+  return `${idx}. `;
+}
+
+function parseChineseNumber(str) {
+  const s = String(str || "").trim();
+  const idxSingle = ZH_NUMS.indexOf(s);
+  if (idxSingle > 0) return idxSingle;
+  if (s === "十") return 10;
+  if (s.startsWith("十")) {
+    const ones = ZH_NUMS.indexOf(s.slice(1));
+    return ones > 0 ? 10 + ones : 10;
+  }
+  const tenPos = s.indexOf("十");
+  if (tenPos > 0) {
+    const tens = ZH_NUMS.indexOf(s.slice(0, tenPos));
+    const onesStr = s.slice(tenPos + 1);
+    const ones = onesStr ? ZH_NUMS.indexOf(onesStr) : 0;
+    if (tens > 0 && ones >= 0) return tens * 10 + ones;
+  }
+  return null;
+}
+
+const openToolMenu = ref(""); // "" | "ul" | "ol"
+
 const VISIBILITY_META = {
   private: { label: "🔒 僅限自己", short: "僅限自己", desc: "只有你自己看得到" },
   shared: { label: "👥 指定可見", short: "指定人員", desc: "僅開放給指定的會員或群組" },
@@ -585,6 +681,266 @@ function insertLinkTemplate() {
   insertAroundSelection("[", "](https://)", "連結文字");
 }
 
+function toggleToolMenu(menuName) {
+  openToolMenu.value = openToolMenu.value === menuName ? "" : menuName;
+}
+
+const EXISTING_LIST_PREFIX_RE =
+  /^(?:[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+|\(\d+\)\s+|（\d+）\s*|[一二三四五六七八九十百]+、\s*|(?:x{0,2}(?:ix|iv|v?i{1,3}|v))\.\s+|(?:X{0,2}(?:IX|IV|V?I{1,3}|V))\.\s+|[a-zA-Z]\.\s+)/;
+
+function getSelectedLineRange(text, start, end) {
+  const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  let lineEnd = text.indexOf("\n", end);
+  if (lineEnd === -1) lineEnd = text.length;
+  // 若反白停在下一行行首（end > start 且前一個字是 \n），不把下一行算進去
+  if (end > start && text[end - 1] === "\n") {
+    lineEnd = end - 1;
+  }
+  return { lineStart, lineEnd };
+}
+
+function indentSelection(direction) {
+  const el = textareaRef.value;
+  if (!el) return;
+  const text = editor.content_md;
+  const start = el.selectionStart ?? 0;
+  const end = el.selectionEnd ?? start;
+  const { lineStart, lineEnd } = getSelectedLineRange(text, start, end);
+  const block = text.slice(lineStart, lineEnd);
+  const lines = block.split("\n");
+
+  let firstDelta = 0;
+  let totalDelta = 0;
+  const nextLines = lines.map((line, idx) => {
+    if (direction > 0) {
+      if (idx === 0) firstDelta = 2;
+      totalDelta += 2;
+      return `  ${line}`;
+    }
+    if (line.startsWith("  ")) {
+      if (idx === 0) firstDelta = -2;
+      totalDelta -= 2;
+      return line.slice(2);
+    }
+    if (line.startsWith("\t") || line.startsWith(" ")) {
+      if (idx === 0) firstDelta = -1;
+      totalDelta -= 1;
+      return line.slice(1);
+    }
+    return line;
+  });
+
+  editor.content_md =
+    text.slice(0, lineStart) + nextLines.join("\n") + text.slice(lineEnd);
+  nextTick(() => {
+    el.focus();
+    const newStart = Math.max(lineStart, start + firstDelta);
+    const newEnd = Math.max(newStart, end + totalDelta);
+    el.setSelectionRange(newStart, newEnd);
+  });
+}
+
+function applyUlStyle(option) {
+  openToolMenu.value = "";
+  const el = textareaRef.value;
+  if (!el) {
+    editor.content_md += `\n${option.prefix}項目內容\n`;
+    return;
+  }
+  const text = editor.content_md;
+  const start = el.selectionStart ?? text.length;
+  const end = el.selectionEnd ?? start;
+  const { lineStart, lineEnd } = getSelectedLineRange(text, start, end);
+  const block = text.slice(lineStart, lineEnd);
+
+  if (!block.trim()) {
+    const indent = (block.match(/^(\s*)/) || ["", ""])[1];
+    const placeholder = option.id === "todo" || option.id === "done" ? "練習項目" : "項目內容";
+    const inserted = `${indent}${option.prefix}${placeholder}`;
+    editor.content_md = text.slice(0, lineStart) + inserted + text.slice(lineEnd);
+    nextTick(() => {
+      el.focus();
+      const pos = lineStart + indent.length + option.prefix.length;
+      el.setSelectionRange(pos, pos + placeholder.length);
+    });
+    return;
+  }
+
+  const lines = block.split("\n");
+  const nextLines = lines.map((line) => {
+    if (!line.trim()) return line;
+    const indent = (line.match(/^(\s*)/) || ["", ""])[1];
+    const body = line.slice(indent.length).replace(EXISTING_LIST_PREFIX_RE, "");
+    return `${indent}${option.prefix}${body}`;
+  });
+  const replaced = nextLines.join("\n");
+  editor.content_md = text.slice(0, lineStart) + replaced + text.slice(lineEnd);
+  nextTick(() => {
+    el.focus();
+    el.setSelectionRange(lineStart, lineStart + replaced.length);
+  });
+}
+
+function applyOlStyle(styleId) {
+  openToolMenu.value = "";
+  const el = textareaRef.value;
+  if (!el) {
+    editor.content_md += `\n${formatOrderedMarker(styleId, 1)}步驟內容\n`;
+    return;
+  }
+  const text = editor.content_md;
+  const start = el.selectionStart ?? text.length;
+  const end = el.selectionEnd ?? start;
+  const { lineStart, lineEnd } = getSelectedLineRange(text, start, end);
+  const block = text.slice(lineStart, lineEnd);
+
+  if (!block.trim()) {
+    const indent = (block.match(/^(\s*)/) || ["", ""])[1];
+    const marker = formatOrderedMarker(styleId, 1);
+    const placeholder = "項目內容";
+    const inserted = `${indent}${marker}${placeholder}`;
+    editor.content_md = text.slice(0, lineStart) + inserted + text.slice(lineEnd);
+    nextTick(() => {
+      el.focus();
+      const pos = lineStart + indent.length + marker.length;
+      el.setSelectionRange(pos, pos + placeholder.length);
+    });
+    return;
+  }
+
+  const lines = block.split("\n");
+  let seq = 1;
+  const nextLines = lines.map((line) => {
+    if (!line.trim()) return line;
+    const indent = (line.match(/^(\s*)/) || ["", ""])[1];
+    const body = line.slice(indent.length).replace(EXISTING_LIST_PREFIX_RE, "");
+    const marker = formatOrderedMarker(styleId, seq);
+    seq += 1;
+    return `${indent}${marker}${body}`;
+  });
+  const replaced = nextLines.join("\n");
+  editor.content_md = text.slice(0, lineStart) + replaced + text.slice(lineEnd);
+  nextTick(() => {
+    el.focus();
+    el.setSelectionRange(lineStart, lineStart + replaced.length);
+  });
+}
+
+function computeNextLinePrefix(currentLine) {
+  // 待辦核取
+  let m = currentLine.match(/^(\s*)([-*+]\s+\[[ xX]\]\s+)(.*)$/);
+  if (m) return { indent: m[1], nextPrefix: "- [ ] ", body: m[3] };
+
+  // 項目符號
+  m = currentLine.match(/^(\s*)([-*+]\s+)(.*)$/);
+  if (m) return { indent: m[1], nextPrefix: m[2], body: m[3] };
+
+  // 阿拉伯數字 1.
+  m = currentLine.match(/^(\s*)(\d+)\.\s+(.*)$/);
+  if (m) return { indent: m[1], nextPrefix: `${Number(m[2]) + 1}. `, body: m[3] };
+
+  // 括號數字 (1) / （1）
+  m = currentLine.match(/^(\s*)([(\（])(\d+)([)\）])(\s*)(.*)$/);
+  if (m) {
+    const nextN = Number(m[3]) + 1;
+    return {
+      indent: m[1],
+      nextPrefix: `${m[2]}${nextN}${m[4]}${m[5] || " "}`,
+      body: m[6]
+    };
+  }
+
+  // 中文數字 一、
+  m = currentLine.match(/^(\s*)([一二三四五六七八九十百]+)、(\s*)(.*)$/);
+  if (m) {
+    const parsed = parseChineseNumber(m[2]);
+    if (parsed !== null) {
+      return {
+        indent: m[1],
+        nextPrefix: `${toChineseNumber(parsed + 1)}、${m[3]}`,
+        body: m[4]
+      };
+    }
+  }
+
+  // 羅馬數字 i. / ii. / iii.
+  m = currentLine.match(/^(\s*)(i{1,3}|iv|vi{0,3}|ix|x|xi{1,3}|xiv|xv|xvi{0,3}|xix)\.\s+(.*)$/);
+  if (m) {
+    const idx = ROMAN_LOWER.indexOf(m[2]);
+    if (idx > 0 && idx + 1 < ROMAN_LOWER.length) {
+      return { indent: m[1], nextPrefix: `${ROMAN_LOWER[idx + 1]}. `, body: m[3] };
+    }
+  }
+
+  // 小寫英文 a. / 大寫英文 A.
+  m = currentLine.match(/^(\s*)([a-yA-Y])\.\s+(.*)$/);
+  if (m) {
+    const nextChar = String.fromCharCode(m[2].charCodeAt(0) + 1);
+    return { indent: m[1], nextPrefix: `${nextChar}. `, body: m[3] };
+  }
+
+  return null;
+}
+
+function handleTextareaKeydown(event) {
+  if (event.key === "Tab") {
+    event.preventDefault();
+    indentSelection(event.shiftKey ? -1 : 1);
+    return;
+  }
+
+  if (
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.isComposing
+  ) {
+    const el = textareaRef.value;
+    if (!el || el.selectionStart !== el.selectionEnd) return;
+    const pos = el.selectionStart;
+    const text = editor.content_md;
+    const lineStart = text.lastIndexOf("\n", Math.max(0, pos - 1)) + 1;
+    const currentLine = text.slice(lineStart, pos);
+
+    const listInfo = computeNextLinePrefix(currentLine);
+    if (listInfo) {
+      event.preventDefault();
+      // 若該清單行沒有輸入文字再按 Enter，清空前綴離開清單
+      if (!listInfo.body.trim()) {
+        editor.content_md = text.slice(0, lineStart) + text.slice(pos);
+        nextTick(() => {
+          el.focus();
+          el.setSelectionRange(lineStart, lineStart);
+        });
+      } else {
+        const insertion = `\n${listInfo.indent}${listInfo.nextPrefix}`;
+        editor.content_md = text.slice(0, pos) + insertion + text.slice(pos);
+        nextTick(() => {
+          el.focus();
+          const nextPos = pos + insertion.length;
+          el.setSelectionRange(nextPos, nextPos);
+        });
+      }
+      return;
+    }
+
+    // 一般縮排段落換行時延續相同縮排
+    const indentMatch = currentLine.match(/^(\s+)\S/);
+    if (indentMatch) {
+      event.preventDefault();
+      const insertion = `\n${indentMatch[1]}`;
+      editor.content_md = text.slice(0, pos) + insertion + text.slice(pos);
+      nextTick(() => {
+        el.focus();
+        const nextPos = pos + insertion.length;
+        el.setSelectionRange(nextPos, nextPos);
+      });
+    }
+  }
+}
+
 // ===== 圖片壓縮與上傳（支援按鈕選檔、貼上剪貼簿、拖曳） =====
 function loadImageFromFile(file) {
   return new Promise((resolve, reject) => {
@@ -953,7 +1309,9 @@ function handleMarkdownBodyClick(event) {
 
 function handleKeydown(event) {
   if (event.key !== "Escape") return;
-  if (shareMemberDropdownOpen.value) {
+  if (openToolMenu.value) {
+    openToolMenu.value = "";
+  } else if (shareMemberDropdownOpen.value) {
     shareMemberDropdownOpen.value = false;
   } else if (groupMemberDropdownOpen.value) {
     groupMemberDropdownOpen.value = false;
@@ -1499,8 +1857,81 @@ onBeforeUnmount(() => {
             <button type="button" class="md-tool-btn" title="子標題 H3" @click="insertLinePrefix('### ', '子標題')">H3</button>
             <button type="button" class="md-tool-btn" title="粗體" @click="insertAroundSelection('**', '**', '重點文字')"><strong>B</strong></button>
             <button type="button" class="md-tool-btn" title="斜體" @click="insertAroundSelection('*', '*', '斜體文字')"><em>I</em></button>
-            <button type="button" class="md-tool-btn" title="項目清單" @click="insertLinePrefix('- ', '項目內容')">• 清單</button>
-            <button type="button" class="md-tool-btn" title="編號清單" @click="insertLinePrefix('1. ', '步驟內容')">1. 編號</button>
+
+            <!-- 項目清單樣式下拉（UL / 核取方塊） -->
+            <div class="md-menu-wrap">
+              <button
+                type="button"
+                :class="['md-tool-btn', { active: openToolMenu === 'ul' }]"
+                title="選擇項目符號或核取清單類型"
+                @click="toggleToolMenu('ul')"
+                @blur="openToolMenu === 'ul' && (openToolMenu = '')"
+              >
+                • 清單 ▾
+              </button>
+              <div
+                v-if="openToolMenu === 'ul'"
+                class="md-tool-menu"
+                @mousedown.prevent
+              >
+                <button
+                  v-for="opt in UL_STYLE_OPTIONS"
+                  :key="opt.id"
+                  type="button"
+                  class="md-tool-menu-item"
+                  @click="applyUlStyle(opt)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </div>
+
+            <!-- 編號清單樣式下拉（多種編號格式） -->
+            <div class="md-menu-wrap">
+              <button
+                type="button"
+                :class="['md-tool-btn', { active: openToolMenu === 'ol' }]"
+                title="選擇編號清單類型（支援多行反白自動遞增編號）"
+                @click="toggleToolMenu('ol')"
+                @blur="openToolMenu === 'ol' && (openToolMenu = '')"
+              >
+                1. 編號 ▾
+              </button>
+              <div
+                v-if="openToolMenu === 'ol'"
+                class="md-tool-menu"
+                @mousedown.prevent
+              >
+                <button
+                  v-for="opt in OL_STYLE_OPTIONS"
+                  :key="opt.id"
+                  type="button"
+                  class="md-tool-menu-item"
+                  @click="applyOlStyle(opt.id)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </div>
+
+            <!-- 縮排與退縮（亦支援 Tab / Shift+Tab） -->
+            <button
+              type="button"
+              class="md-tool-btn"
+              title="減少縮排（快捷鍵 Shift + Tab）"
+              @click="indentSelection(-1)"
+            >
+              ⇤ 退縮
+            </button>
+            <button
+              type="button"
+              class="md-tool-btn"
+              title="增加縮排（快捷鍵 Tab，可多行反白一起縮排）"
+              @click="indentSelection(1)"
+            >
+              ⇥ 縮排
+            </button>
+
             <button type="button" class="md-tool-btn" title="重點提醒區塊" @click="insertLinePrefix('> ', '安全注意事項')">❝ 重點</button>
             <button type="button" class="md-tool-btn" title="超連結或影片連結" @click="insertLinkTemplate">🔗 連結</button>
             <button
@@ -1576,11 +2007,12 @@ onBeforeUnmount(() => {
               ref="textareaRef"
               v-model="editor.content_md"
               class="md-textarea"
-              placeholder="使用 Markdown 撰寫技術筆記（# 章節標題會自動產生目錄）&#10;&#10;支援直接 Ctrl+V 貼上截圖，或把圖片拖曳到這裡自動上傳雲端！"
+              placeholder="使用 Markdown 撰寫技術筆記（# 章節標題會自動產生目錄）&#10;&#10;按 Tab / Shift+Tab 可快速縮排；清單換行會自動接續編號；支援 Ctrl+V 貼上截圖或拖曳圖片上傳！"
+              @keydown="handleTextareaKeydown"
               @paste="handleEditorPaste"
             ></textarea>
             <div class="editor-write-footer">
-              <span>提示：使用 `#`、`##`、`###` 標題會自動建立右側章節目錄；可直接貼上或拖曳圖片上傳。</span>
+              <span>提示：按 Tab／Shift+Tab 縮排；清單按 Enter 自動接續下一項編號；支援直接貼上或拖曳圖片。</span>
               <span>{{ editor.content_md.length }} 字元</span>
             </div>
           </div>
@@ -2747,6 +3179,26 @@ onBeforeUnmount(() => {
   margin: 0 0 12px;
 }
 
+.markdown-body :deep(.md-p.md-indent-1) {
+  padding-left: 22px;
+}
+
+.markdown-body :deep(.md-p.md-indent-2) {
+  padding-left: 44px;
+}
+
+.markdown-body :deep(.md-p.md-indent-3) {
+  padding-left: 66px;
+}
+
+.markdown-body :deep(.md-p.md-indent-4) {
+  padding-left: 88px;
+}
+
+.markdown-body :deep(.md-p.md-indent-5) {
+  padding-left: 110px;
+}
+
 .markdown-body :deep(.md-list) {
   margin: 0 0 12px;
   display: flex;
@@ -2761,28 +3213,56 @@ onBeforeUnmount(() => {
 }
 
 .markdown-body :deep(.md-list-row.depth-1) {
-  padding-left: 20px;
+  padding-left: 22px;
 }
 
 .markdown-body :deep(.md-list-row.depth-2) {
-  padding-left: 40px;
+  padding-left: 44px;
 }
 
 .markdown-body :deep(.md-list-row.depth-3) {
-  padding-left: 56px;
+  padding-left: 66px;
+}
+
+.markdown-body :deep(.md-list-row.depth-4) {
+  padding-left: 88px;
+}
+
+.markdown-body :deep(.md-list-row.depth-5) {
+  padding-left: 110px;
 }
 
 .markdown-body :deep(.md-li-dot) {
   color: #0284c7;
-  font-weight: 800;
+  font-weight: 700;
+  font-size: 0.85em;
+  line-height: 1.95;
   flex-shrink: 0;
+  min-width: 14px;
+  text-align: center;
 }
 
 .markdown-body :deep(.md-li-num) {
   color: #0284c7;
   font-weight: 700;
   flex-shrink: 0;
-  min-width: 20px;
+  min-width: 24px;
+}
+
+.markdown-body :deep(.md-li-check) {
+  color: #64748b;
+  font-size: 1.05em;
+  line-height: 1.55;
+  flex-shrink: 0;
+}
+
+.markdown-body :deep(.md-li-check.checked) {
+  color: #16a34a;
+}
+
+.markdown-body :deep(.md-list-row.is-done .md-li-body) {
+  color: #64748b;
+  text-decoration: line-through;
 }
 
 .markdown-body :deep(.md-quote) {
@@ -3261,7 +3741,7 @@ onBeforeUnmount(() => {
 /* Markdown 編輯器工具列與分割視窗 */
 .editor-body-card {
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .md-toolbar {
@@ -3273,6 +3753,7 @@ onBeforeUnmount(() => {
   padding: 10px 14px;
   background: #f8fafc;
   border-bottom: 1px solid #e2e8f0;
+  border-radius: 13px 13px 0 0;
 }
 
 .md-tool-group {
@@ -3293,9 +3774,49 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.md-tool-btn:hover:not(:disabled) {
+.md-tool-btn:hover:not(:disabled),
+.md-tool-btn.active {
   background: #f0f9ff;
   border-color: #7dd3fc;
+  color: #0369a1;
+}
+
+.md-menu-wrap {
+  position: relative;
+}
+
+.md-tool-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 185px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.14);
+  padding: 4px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.md-tool-menu-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #1e293b;
+  font-size: 0.81rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.md-tool-menu-item:hover {
+  background: #f0f9ff;
   color: #0369a1;
 }
 

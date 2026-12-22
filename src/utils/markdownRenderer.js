@@ -107,6 +107,90 @@ function splitTableCells(line) {
   return trimmed.split("|").map((c) => c.trim());
 }
 
+function getIndentDepth(leadingWhitespace) {
+  const spaces = String(leadingWhitespace || "")
+    .replace(/\t/g, "  ")
+    .replace(/\u3000/g, "  ").length;
+  return Math.min(10, Math.floor(spaces / 2));
+}
+
+function buildIndentStyleAttr(depth) {
+  const safeDepth = Math.max(0, Math.min(10, Number(depth) || 0));
+  return safeDepth > 0 ? ` style="padding-left: ${safeDepth * 24}px;"` : "";
+}
+
+const UL_DEPTH_GLYPHS = ["●", "○", "▪", "▫", "▸", "–"];
+
+/**
+ * 辨識各種清單類型：
+ * - 待辦核取：- [ ] / - [x]
+ * - 項目符號：- （依縮排層級自動變換 ● ○ ▪ ▫）、*（○）、+（▪）
+ * - 編號清單：1. / a. / A. / (1) / （1） / 一、 / i. / ii. / I.
+ */
+function parseListLine(line) {
+  // 1. 待辦核取清單
+  const checkMatch = line.match(/^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/);
+  if (checkMatch) {
+    return {
+      depth: getIndentDepth(checkMatch[1]),
+      kind: "check",
+      checked: checkMatch[2].toLowerCase() === "x",
+      marker: checkMatch[2].toLowerCase() === "x" ? "☑" : "☐",
+      text: checkMatch[3]
+    };
+  }
+
+  // 2. 項目符號（- / * / +）
+  const ulMatch = line.match(/^(\s*)([-*+])\s+(.*)$/);
+  if (ulMatch) {
+    const depth = getIndentDepth(ulMatch[1]);
+    const sym = ulMatch[2];
+    let glyph = UL_DEPTH_GLYPHS[depth] || "●";
+    if (sym === "*") glyph = "○";
+    else if (sym === "+") glyph = "▪";
+    return {
+      depth,
+      kind: "ul",
+      checked: false,
+      marker: glyph,
+      text: ulMatch[3]
+    };
+  }
+
+  // 3. 編號清單：阿拉伯數字 / 括號數字 / 中文數字 / 羅馬數字 / 英文字母
+  const olMatch = line.match(
+    /^(\s*)(\d+\.|\(\d+\)|（\d+）|[一二三四五六七八九十百]+、|(?:x{0,2}(?:ix|iv|v?i{1,3}|v))\.|(?:X{0,2}(?:IX|IV|V?I{1,3}|V))\.|[a-zA-Z]\.)(?:\s+|$)(.*)$/
+  );
+  if (olMatch) {
+    const marker = olMatch[2];
+    const body = olMatch[3] || "";
+    // 單純中文數字「一、」後方即使沒打空白也可辨識，這裡確保至少有內容或空白
+    if (body || /\s/.test(line.slice(olMatch[1].length + marker.length))) {
+      return {
+        depth: getIndentDepth(olMatch[1]),
+        kind: "ol",
+        checked: false,
+        marker,
+        text: body
+      };
+    }
+  }
+
+  // 3b. 中文數字無空白（如「一、裝備認證」）
+  const zhOlMatch = line.match(/^(\s*)([一二三四五六七八九十百]+、)(.+)$/);
+  if (zhOlMatch) {
+    return {
+      depth: getIndentDepth(zhOlMatch[1]),
+      kind: "ol",
+      checked: false,
+      marker: zhOlMatch[2],
+      text: zhOlMatch[3].trim()
+    };
+  }
+
+  return null;
+}
+
 /**
  * 將 Markdown 轉成安全 HTML，同時回傳自動章節目錄（headings）與純文字摘要
  */
@@ -227,49 +311,52 @@ export function renderSafeMarkdown(markdownText) {
       continue;
     }
 
-    // 7. 項目符號／編號清單（支援多層縮排）
-    const listMatch = line.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
-    if (listMatch) {
+    // 7. 項目符號／待辦核取／多類型編號清單（支援 6 層縮排）
+    const firstList = parseListLine(line);
+    if (firstList) {
       const items = [];
       while (i < lines.length) {
-        const cur = lines[i];
-        const m = cur.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
-        if (!m) break;
-        const indentSpaces = m[1].replace(/\t/g, "  ").length;
-        const depth = Math.min(3, Math.floor(indentSpaces / 2));
-        const ordered = /^\d+\.$/.test(m[2]);
-        items.push({
-          depth,
-          ordered,
-          marker: m[2],
-          html: renderInline(m[3])
-        });
+        const parsed = parseListLine(lines[i]);
+        if (!parsed) break;
+        items.push(parsed);
         i += 1;
       }
       const listHtml = items
         .map((it) => {
-          const cls = `md-list-row depth-${it.depth} ${it.ordered ? "is-ol" : "is-ul"}`;
-          const bullet = it.ordered ? `<span class="md-li-num">${escapeHtml(it.marker)}</span>` : `<span class="md-li-dot">•</span>`;
-          return `<div class="${cls}">${bullet}<span class="md-li-body">${it.html}</span></div>`;
+          const doneCls = it.kind === "check" && it.checked ? " is-done" : "";
+          const cls = `md-list-row depth-${Math.min(5, it.depth)} is-${it.kind}${doneCls}`;
+          const styleAttr = buildIndentStyleAttr(it.depth);
+          let markerHtml = "";
+          if (it.kind === "check") {
+            markerHtml = `<span class="md-li-check${it.checked ? " checked" : ""}">${it.marker}</span>`;
+          } else if (it.kind === "ol") {
+            markerHtml = `<span class="md-li-num">${escapeHtml(it.marker)}</span>`;
+          } else {
+            markerHtml = `<span class="md-li-dot">${it.marker}</span>`;
+          }
+          return `<div class="${cls}"${styleAttr}>${markerHtml}<span class="md-li-body">${renderInline(it.text)}</span></div>`;
         })
         .join("");
       blocks.push(`<div class="md-list">${listHtml}</div>`);
       continue;
     }
 
-    // 8. 一般文字段落（合併連續非特殊行）
+    // 8. 一般文字段落（保留縮排層級，相鄰同縮排連續行合併）
+    const baseIndent = getIndentDepth((line.match(/^(\s*)/) || ["", ""])[1]);
     const paraLines = [];
     while (i < lines.length) {
       const cur = lines[i];
       const curTrim = cur.trim();
       if (!curTrim) break;
+      const curIndent = getIndentDepth((cur.match(/^(\s*)/) || ["", ""])[1]);
+      if (paraLines.length > 0 && curIndent !== baseIndent) break;
       if (
         curTrim.startsWith("```") ||
         curTrim.startsWith(">") ||
         /^#{1,4}\s+/.test(curTrim) ||
         /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
         /^!\[([^\]]*)\]\(([^)\s]+)\)$/.test(curTrim) ||
-        /^(\s*)([-*+]|\d+\.)\s+/.test(cur) ||
+        parseListLine(cur) !== null ||
         (curTrim.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
       ) {
         break;
@@ -278,8 +365,10 @@ export function renderSafeMarkdown(markdownText) {
       i += 1;
     }
     if (paraLines.length > 0) {
+      const indentCls = baseIndent > 0 ? ` md-indent-${Math.min(5, baseIndent)}` : "";
+      const styleAttr = buildIndentStyleAttr(baseIndent);
       blocks.push(
-        `<p class="md-p">${paraLines.map((l) => renderInline(l)).join("<br />")}</p>`
+        `<p class="md-p${indentCls}"${styleAttr}>${paraLines.map((l) => renderInline(l)).join("<br />")}</p>`
       );
     } else {
       i += 1;

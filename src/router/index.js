@@ -5,6 +5,7 @@ import TopoView from "../views/TopoView.vue";
 import SunriverPlannerView from "../views/SunriverPlannerView.vue";
 import SegmentStatsView from "../views/SegmentStatsView.vue";
 import WeatherView from "../views/WeatherView.vue";
+import TechNotesView from "../views/TechNotesView.vue";
 import LoginView from "../views/LoginView.vue";
 import AdminView from "../views/AdminView.vue";
 import ProfileView from "../views/ProfileView.vue";
@@ -65,6 +66,12 @@ const routes = [
     name: "weather",
     component: WeatherView,
     meta: { moduleId: "weather" }
+  },
+  {
+    path: "/notes",
+    name: "tech-notes",
+    component: TechNotesView,
+    meta: { moduleId: "notes" }
   },
   {
     path: "/feedback",

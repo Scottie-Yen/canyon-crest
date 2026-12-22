@@ -262,3 +262,59 @@ CREATE TABLE IF NOT EXISTS app_settings (
   updated_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
 );
+
+CREATE TABLE IF NOT EXISTS tech_notes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '未分類',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  summary TEXT NOT NULL DEFAULT '',
+  content_md TEXT NOT NULL DEFAULT '',
+  image_keys_json TEXT NOT NULL DEFAULT '[]',
+  visibility TEXT NOT NULL DEFAULT 'private',
+  created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+  updated_at TEXT DEFAULT (datetime('now', '+8 hours')),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_tech_notes_user_updated ON tech_notes(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tech_notes_visibility_updated ON tech_notes(visibility, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tech_notes_category ON tech_notes(category);
+
+CREATE TABLE IF NOT EXISTS tech_note_shares (
+  note_id TEXT NOT NULL,
+  target_user_id TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+  PRIMARY KEY (note_id, target_user_id),
+  FOREIGN KEY (note_id) REFERENCES tech_notes(id) ON DELETE CASCADE,
+  FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_tech_note_shares_target ON tech_note_shares(target_user_id, note_id);
+
+CREATE TABLE IF NOT EXISTS tech_note_share_groups (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  member_ids_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+  updated_at TEXT DEFAULT (datetime('now', '+8 hours')),
+  FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_tech_note_groups_owner ON tech_note_share_groups(owner_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS tech_note_group_shares (
+  note_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+  PRIMARY KEY (note_id, group_id),
+  FOREIGN KEY (note_id) REFERENCES tech_notes(id) ON DELETE CASCADE,
+  FOREIGN KEY (group_id) REFERENCES tech_note_share_groups(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_tech_note_group_shares_group ON tech_note_group_shares(group_id, note_id);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  reset_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_limits_reset_at ON rate_limits(reset_at);

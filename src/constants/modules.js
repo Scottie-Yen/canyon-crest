@@ -41,6 +41,14 @@ export const APP_MODULES = [
     guestAllowed: true
   },
   {
+    id: "notes",
+    label: "個人技術筆記",
+    icon: "📓",
+    to: "/notes",
+    desc: "整理溯溪、溪降、繩索與搜救技術筆記，支援圖文排版、指定分享群組與公開庫",
+    guestAllowed: true
+  },
+  {
     id: "feedback",
     label: "意見回報",
     icon: "💬",

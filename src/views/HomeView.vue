@@ -95,6 +95,24 @@ const SLIDES = [
     accent: "#0369a1",
     accentSoft: "#f0f9ff",
     accentBorder: "#bae6fd"
+  },
+  {
+    id: "notes",
+    badge: "戶外知識庫與分權共享",
+    title: "個人技術筆記",
+    headline: "系統化整理溯溪、溪降與繩索筆記，彈性控管私人、指定群組或公開",
+    description:
+      "支援 Markdown 工具列、貼上截圖自動上傳雲端與自動章節目錄（TOC），每篇筆記皆可獨立設定僅限自己、指定會員／常用群組或公開分享。",
+    highlights: [
+      "支援多層標題自動生成章節目錄、圖文放大與 .md 匯入／匯出",
+      "單篇三段隱私權限：僅限自己、指定站內會員／群組、公開筆記庫",
+      "可建立「常用分享群組」（如溪降班同學），一鍵授權且成員異動自動同步"
+    ],
+    to: "/notes",
+    cta: "前往個人技術筆記",
+    accent: "#6d28d9",
+    accentSoft: "#f5f3ff",
+    accentBorder: "#ddd6fe"
   }
 ];
 
@@ -444,7 +462,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- 5. 氣象與水文查詢示意 -->
-            <div v-else class="mock-card">
+            <div v-else-if="activeSlide.id === 'weather'" class="mock-card">
               <div class="mock-bar">
                 <span class="mock-title">定點氣象 × 集水區評估</span>
                 <span class="mock-tag green">雨量偏低（綠燈）</span>
@@ -470,6 +488,36 @@ onBeforeUnmount(() => {
                 <div class="ms-box"><span>1h 雨量</span><strong>0.5 mm</strong></div>
                 <div class="ms-box"><span>3日累積</span><strong>12.0 mm</strong></div>
                 <div class="ms-box"><span>降雨機率</span><strong>20%</strong></div>
+              </div>
+            </div>
+
+            <!-- 6. 個人技術筆記示意 -->
+            <div v-else class="mock-card">
+              <div class="mock-bar">
+                <span class="mock-title">沙蛙 - 溯溪 Level 1 筆記</span>
+                <span class="mock-tag">👥 指定群組可見</span>
+              </div>
+              <div class="mock-schedule">
+                <div class="sched-row">
+                  <span class="sched-time">章節 01</span>
+                  <span class="sched-name">裝備認證與安全鉤環受力</span>
+                  <span class="sched-chip">目錄</span>
+                </div>
+                <div class="sched-row highlight">
+                  <span class="sched-time">章節 03</span>
+                  <span class="sched-name">基本繩結與背娃娃收繩</span>
+                  <span class="sched-mins">含插圖</span>
+                </div>
+                <div class="sched-row peak">
+                  <span class="sched-time">章節 12</span>
+                  <span class="sched-name">雙固定點垂降架設（≤60°）</span>
+                  <span class="sched-mins">影片</span>
+                </div>
+              </div>
+              <div class="mock-stat-row">
+                <div class="ms-box"><span>隱私權限</span><strong>3 段控管</strong></div>
+                <div class="ms-box"><span>分享方式</span><strong>會員＋群組</strong></div>
+                <div class="ms-box"><span>格式支援</span><strong>圖文 MD</strong></div>
               </div>
             </div>
           </div>

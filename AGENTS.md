@@ -60,6 +60,7 @@ canyon-crest/
 │   │   ├── SunriverPlannerView.vue # 百岳上河行程規劃與時間試算（26 條路線、動態公式 Excel）
 │   │   ├── SegmentStatsView.vue    # 路段時間預測資料庫（眾包 GPX 任意兩點查詢＋多日行程規劃）
 │   │   ├── WeatherView.vue         # 氣象與水文整合查詢（全台圖資＋Windy 水氣＋定點 7 天／4 模型比對）
+│   │   ├── TechNotesView.vue       # 個人技術筆記（Markdown 圖文編輯＋自動目錄＋單篇三段權限與常用分享群組）
 │   │   ├── FeedbackView.vue        # 意見回報（三狀態、對話疊加、提案人按「已解決」結案）
 │   │   ├── ProfileView.vue         # 個人資料、登山安全聯絡資訊與大頭照（異動自動留存 Log）
 │   │   └── AdminView.vue           # 管理者後台（會員與權限管理、意見回報、版面控制、異動紀錄）
@@ -73,7 +74,8 @@ canyon-crest/
 │   │   ├── exportSegmentPlanExcel.js # 實測路段行程含動態公式＋點位座標工作表 Excel 匯出
 │   │   ├── zipHandler.js           # GPX 圖文壓縮包打包與還原
 │   │   ├── photoExifHandler.js     # 照片 EXIF GPS／時間讀取與 HEIC 轉檔
-│   │   └── cloudImageCompressor.js # 上傳雲端前前端 Canvas 壓縮為 WebP
+│   │   ├── cloudImageCompressor.js # 上傳雲端前前端 Canvas 壓縮為 WebP
+│   │   └── markdownRenderer.js     # 純前端防 XSS Markdown 轉 HTML 與自動章節目錄（TOC）提取
 │   └── data/
 │       ├── sunriverData.js         # 百岳上河步程資料與示意圖清單
 │       ├── taiwanOutdoorPlaces.js  # 內建台灣常見山岳／溪流地名座標庫
@@ -122,6 +124,10 @@ canyon-crest/
 - **自我修復建表（Self-Healing Schema）**：新增資料表或欄位除了同步寫入 `schema.sql`，也應在對應 handler 前呼叫輕量 `_ensure_*_table()`（以 `CREATE TABLE IF NOT EXISTS` 及 `try/except ALTER TABLE` 實作並於實例上快取 `_ready` flag），避免既有環境未重跑 `schema.sql` 就報 HTTP 500。
 - **硬刪除原則**：目前全站除「會員停權」外，其餘所有「刪除／移除」操作皆為真正永久刪除（D1 列與對應 R2 檔案同步清除）。
 - **外部 API 快取**：抓取 CWA / WRA / Open-Meteo 統一透過 `fetch_json_cached(url, cache_key, ttl_sec)`，並在多來源查詢時使用 `asyncio.gather` 並行降低延遲。
+- **全站安全防線**：
+  - 寫入型 API（`POST`/`PUT`/`PATCH`/`DELETE`）統一於 `Default.fetch()` 執行 `verify_same_origin()` 同源檢查（相容本機 Vite 代理）。
+  - 登入失敗、註冊申請與外部氣象／地名查詢皆由 D1 `rate_limits` 執行速率限制（回傳 HTTP `429`）。
+  - 所有圖片上傳皆透過 `_read_and_validate_image_upload()` 驗證真實檔頭 Magic Bytes（PNG／JPEG／WebP），回傳 R2 圖片一律附加 `X-Content-Type-Options: nosniff` 與 `Content-Security-Policy: default-src 'none'; sandbox`；靜態資源亦於 `public/_headers` 設定防點擊劫持與安全標頭。
 
 ---
 

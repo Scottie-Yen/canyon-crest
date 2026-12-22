@@ -26,13 +26,15 @@ SESSION_COOKIE_NAME = "cc_session"
 GUEST_SESSION_TOKEN = "guest_readonly_session"
 SESSION_TTL_DEFAULT = 60 * 60 * 24          # 未勾選自動登入：24 小時（瀏覽器關閉即清除）
 SESSION_TTL_REMEMBER = 60 * 60 * 24 * 400   # 自動登入：400 天（瀏覽器上限，且每次開啟會自動續期直到登出）
-TOGGLEABLE_MODULE_IDS = ("gpx", "topo", "sunriver", "segments", "weather", "feedback")
+TOGGLEABLE_MODULE_IDS = ("gpx", "topo", "sunriver", "segments", "weather", "notes", "feedback")
 PBKDF2_ITERATIONS = 100_000
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_.@-]{3,40}$")
 ALLOWED_STATUSES = {"pending", "approved", "rejected"}
 ALLOWED_ROLES = {"admin", "member", "guest"}
 ALLOWED_PERMISSIONS = {"admin", "member", "guest", "suspended"}
 ALLOWED_FEEDBACK_STATUSES = {"pending", "resolved", "closed"}
+ALLOWED_NOTE_VISIBILITIES = {"private", "shared", "public"}
+NOTE_IMAGE_KEY_RE = re.compile(r"/api/notes/media/(notes/images/[a-zA-Z0-9_./-]+)")
 OPEN_METEO_MODELS = {
     "best_match": {"label": "綜合預設", "short": "綜合", "api_model": None},
     "ecmwf_ifs025": {"label": "ECMWF 歐洲", "short": "ECMWF", "api_model": "ecmwf_ifs025"},
@@ -86,6 +88,9 @@ def json_response(data, status=200, extra_headers=None):
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
     }
     if extra_headers:
         headers.update(extra_headers)
@@ -94,6 +99,53 @@ def json_response(data, status=200, extra_headers=None):
         status=status,
         headers=headers,
     )
+
+
+def detect_image_magic_type(raw_bytes: bytes) -> str:
+    """檢查上傳檔案真實檔頭魔數（Magic Bytes），防止偽造 Content-Type 上傳非圖片檔案。"""
+    if not raw_bytes or len(raw_bytes) < 12:
+        return ""
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def verify_same_origin(request, parsed_url) -> bool:
+    """驗證寫入型 API 請求之 Origin / Referer 是否與本站同源，強化 CSRF 防禦。"""
+    req_host = (parsed_url.hostname or "").lower()
+    req_netloc = (parsed_url.netloc or "").lower()
+    is_local_server = req_host in ("127.0.0.1", "localhost")
+
+    def is_allowed_source(raw_url: str) -> bool:
+        try:
+            src = urlparse(raw_url)
+        except Exception:
+            return False
+        src_host = (src.hostname or "").lower()
+        src_netloc = (src.netloc or "").lower()
+        if not src_host:
+            return False
+        if src_netloc == req_netloc:
+            return True
+        if is_local_server and src_host in ("127.0.0.1", "localhost"):
+            return True
+        return False
+
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        if origin.lower() == "null":
+            return False
+        return is_allowed_source(origin)
+
+    referer = (request.headers.get("referer") or "").strip()
+    if referer:
+        return is_allowed_source(referer)
+
+    return True
 
 
 def row_to_dict(row):
@@ -1718,6 +1770,156 @@ class Default(WorkerEntrypoint):
             return None, json_response({"ok": False, "error": "權限不足，僅限管理者存取"}, 403)
         return user, None
 
+    # ===== D1 速率限制與安全防護工具 =====
+    async def _ensure_rate_limits_table(self):
+        if getattr(self, "_rate_limits_table_ready", False):
+            return
+        await self.env.DB.prepare(
+            """
+            CREATE TABLE IF NOT EXISTS rate_limits (
+              bucket_key TEXT PRIMARY KEY,
+              count INTEGER NOT NULL DEFAULT 0,
+              reset_at INTEGER NOT NULL
+            )
+            """
+        ).run()
+        await self.env.DB.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_rate_limits_reset_at ON rate_limits(reset_at)"
+        ).run()
+        self._rate_limits_table_ready = True
+
+    async def _peek_rate_limit(self, bucket_key: str, max_requests: int):
+        """只檢查目前是否已達上限（不增加次數），回傳 (allowed, retry_after_sec)。"""
+        try:
+            await self._ensure_rate_limits_table()
+            now = int(time.time())
+            row = row_to_dict(
+                await self.env.DB.prepare(
+                    "SELECT count, reset_at FROM rate_limits WHERE bucket_key = ? LIMIT 1"
+                ).bind(bucket_key).first()
+            )
+            if row is None:
+                return True, 0
+            reset_at = int(row.get("reset_at") or 0)
+            count = int(row.get("count") or 0)
+            if reset_at <= now:
+                return True, 0
+            if count >= max_requests:
+                return False, max(1, reset_at - now)
+            return True, 0
+        except Exception:
+            return True, 0
+
+    async def _consume_rate_limit(self, bucket_key: str, max_requests: int, window_seconds: int):
+        """計數並檢查速率限制，回傳 (allowed, retry_after_sec)。"""
+        try:
+            await self._ensure_rate_limits_table()
+            now = int(time.time())
+            row = row_to_dict(
+                await self.env.DB.prepare(
+                    "SELECT count, reset_at FROM rate_limits WHERE bucket_key = ? LIMIT 1"
+                ).bind(bucket_key).first()
+            )
+            if row is None or int(row.get("reset_at") or 0) <= now:
+                new_reset = now + int(window_seconds)
+                await self.env.DB.prepare(
+                    """
+                    INSERT INTO rate_limits (bucket_key, count, reset_at)
+                    VALUES (?, 1, ?)
+                    ON CONFLICT(bucket_key) DO UPDATE SET
+                      count = 1,
+                      reset_at = excluded.reset_at
+                    """
+                ).bind(bucket_key, new_reset).run()
+                # 偶發順手清理過期計數列，避免資料表累積
+                if secrets.randbelow(40) == 0:
+                    try:
+                        await self.env.DB.prepare(
+                            "DELETE FROM rate_limits WHERE reset_at < ?"
+                        ).bind(now - 60).run()
+                    except Exception:
+                        pass
+                return True, 0
+
+            cur_count = int(row.get("count") or 0)
+            reset_at = int(row.get("reset_at") or (now + window_seconds))
+            if cur_count >= max_requests:
+                return False, max(1, reset_at - now)
+
+            await self.env.DB.prepare(
+                "UPDATE rate_limits SET count = count + 1 WHERE bucket_key = ?"
+            ).bind(bucket_key).run()
+            return True, 0
+        except Exception:
+            return True, 0
+
+    async def _clear_rate_limit(self, bucket_key: str):
+        try:
+            await self._ensure_rate_limits_table()
+            await self.env.DB.prepare(
+                "DELETE FROM rate_limits WHERE bucket_key = ?"
+            ).bind(bucket_key).run()
+        except Exception:
+            pass
+
+    async def _check_weather_rate_limit(self, request, user: dict):
+        ip = get_client_ip(request) or "unknown"
+        is_guest = user.get("role") == "guest"
+        tier = "guest" if is_guest else "member"
+        limit = 30 if is_guest else 80
+        allowed, retry_sec = await self._consume_rate_limit(
+            f"weather_ext:{tier}:{ip}", limit, 60
+        )
+        if not allowed:
+            return json_response(
+                {"ok": False, "error": f"查詢過於頻繁，請於 {retry_sec} 秒後再試"},
+                429,
+                extra_headers={"Retry-After": str(retry_sec)},
+            )
+        return None
+
+    async def _read_and_validate_image_upload(
+        self,
+        request,
+        max_bytes: int,
+        size_error_msg: str,
+        type_error_msg: str = "僅支援真實 WebP、JPG、PNG 圖片格式",
+    ):
+        content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if content_type not in ALLOWED_IMAGE_TYPES:
+            return None, None, None, json_response({"ok": False, "error": type_error_msg}, 400)
+
+        if hasattr(request, "js_object") and hasattr(request.js_object, "arrayBuffer"):
+            buf = await request.js_object.arrayBuffer()
+        elif hasattr(request, "array_buffer"):
+            buf = await request.array_buffer()
+        elif hasattr(request, "bytes"):
+            buf = await request.bytes()
+        else:
+            return None, None, None, json_response(
+                {"ok": False, "error": "無法讀取上傳的圖片內容"}, 500
+            )
+
+        if hasattr(buf, "byteLength"):
+            byte_len = int(buf.byteLength)
+            if byte_len <= 0 or byte_len > max_bytes:
+                return None, None, None, json_response({"ok": False, "error": size_error_msg}, 400)
+            header_slice = buf.slice(0, min(16, byte_len))
+            header_bytes = bytes(Uint8Array.new(header_slice).to_py())
+        else:
+            raw_bytes = bytes(buf)
+            byte_len = len(raw_bytes)
+            if byte_len <= 0 or byte_len > max_bytes:
+                return None, None, None, json_response({"ok": False, "error": size_error_msg}, 400)
+            header_bytes = raw_bytes[:16]
+            buf = to_js(raw_bytes)
+
+        detected_ct = detect_image_magic_type(header_bytes)
+        if detected_ct not in ALLOWED_IMAGE_TYPES:
+            return None, None, None, json_response({"ok": False, "error": type_error_msg}, 400)
+
+        return buf, detected_ct, ALLOWED_IMAGE_TYPES[detected_ct], None
+
     async def create_session(self, user_id: str, remember_me: bool, is_https: bool) -> str:
         now = int(time.time())
         await self.env.DB.prepare(
@@ -1741,6 +1943,16 @@ class Default(WorkerEntrypoint):
 
     # ===== 會員登入／註冊 API =====
     async def handle_register(self, request):
+        reg_ip = get_client_ip(request) or "unknown"
+        allowed, retry_sec = await self._consume_rate_limit(f"register_ip:{reg_ip}", 5, 3600)
+        if not allowed:
+            wait_mins = max(1, math.ceil(retry_sec / 60))
+            return json_response(
+                {"ok": False, "error": f"短時間內註冊申請次數過多，請於 {wait_mins} 分鐘後再試"},
+                429,
+                extra_headers={"Retry-After": str(retry_sec)},
+            )
+
         body = await read_json_body(request)
         if body is None:
             return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
@@ -1818,6 +2030,21 @@ class Default(WorkerEntrypoint):
         if not username or not password or len(password) > 128:
             return json_response({"ok": False, "error": "請輸入帳號與密碼"}, 400)
 
+        login_ip = get_client_ip(request) or "unknown"
+        ip_fail_key = f"login_fail_ip:{login_ip}"
+        user_fail_key = f"login_fail_user:{login_ip}:{username}"
+
+        ok_ip, retry_ip = await self._peek_rate_limit(ip_fail_key, 15)
+        ok_user, retry_user = await self._peek_rate_limit(user_fail_key, 6)
+        if not ok_ip or not ok_user:
+            retry_sec = max(retry_ip, retry_user)
+            wait_mins = max(1, math.ceil(retry_sec / 60))
+            return json_response(
+                {"ok": False, "error": f"登入失敗次數過多，請於 {wait_mins} 分鐘後再試"},
+                429,
+                extra_headers={"Retry-After": str(retry_sec)},
+            )
+
         row = await self.env.DB.prepare(
             """
             SELECT u.id, u.username, u.display_name, u.password_hash, u.role, u.status, u.is_super_admin,
@@ -1831,6 +2058,8 @@ class Default(WorkerEntrypoint):
         user = row_to_dict(row)
 
         if user is None or not await verify_password(password, user["password_hash"]):
+            await self._consume_rate_limit(ip_fail_key, 15, 900)
+            await self._consume_rate_limit(user_fail_key, 6, 900)
             return json_response({"ok": False, "error": "帳號或密碼錯誤"}, 401)
 
         if user["status"] == "pending":
@@ -1842,7 +2071,7 @@ class Default(WorkerEntrypoint):
                 {"ok": False, "error": "此帳號未通過審核或已停權，請聯繫管理者"}, 403
             )
 
-        login_ip = get_client_ip(request)
+        await self._clear_rate_limit(user_fail_key)
         await self.env.DB.prepare(
             """
             UPDATE users
@@ -2168,9 +2397,12 @@ class Default(WorkerEntrypoint):
         )
 
     async def handle_weather_models(self, request):
-        _, err = await self.require_login(request)
+        user, err = await self.require_login(request)
         if err:
             return err
+        rl_err = await self._check_weather_rate_limit(request, user)
+        if rl_err:
+            return rl_err
 
         qs = parse_qs(urlparse(request.url).query)
         lat = parse_finite_float((qs.get("lat") or [""])[0])
@@ -2210,9 +2442,12 @@ class Default(WorkerEntrypoint):
         )
 
     async def handle_weather_point(self, request):
-        _, err = await self.require_login(request)
+        user, err = await self.require_login(request)
         if err:
             return err
+        rl_err = await self._check_weather_rate_limit(request, user)
+        if rl_err:
+            return rl_err
 
         qs = parse_qs(urlparse(request.url).query)
         lat = parse_finite_float((qs.get("lat") or [""])[0])
@@ -2497,9 +2732,12 @@ class Default(WorkerEntrypoint):
         )
 
     async def handle_weather_search_places(self, request):
-        _, err = await self.require_login(request)
+        user, err = await self.require_login(request)
         if err:
             return err
+        rl_err = await self._check_weather_rate_limit(request, user)
+        if rl_err:
+            return rl_err
 
         qs = parse_qs(urlparse(request.url).query)
         q = (qs.get("q") or [""])[0].strip()
@@ -2900,32 +3138,14 @@ class Default(WorkerEntrypoint):
                 {"ok": False, "error": "尚未在 wrangler.jsonc 設定 MEDIA (R2) 儲存空間"}, 500
             )
 
-        content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if content_type not in ALLOWED_IMAGE_TYPES:
-            return json_response(
-                {"ok": False, "error": "大頭照僅支援 WebP、JPG、PNG 格式"}, 400
-            )
-
-        if hasattr(request, "js_object") and hasattr(request.js_object, "arrayBuffer"):
-            buf = await request.js_object.arrayBuffer()
-        elif hasattr(request, "array_buffer"):
-            buf = await request.array_buffer()
-        elif hasattr(request, "bytes"):
-            buf = await request.bytes()
-        else:
-            return json_response({"ok": False, "error": "無法讀取上傳的圖片內容"}, 500)
-
-        if hasattr(buf, "byteLength"):
-            byte_len = int(buf.byteLength)
-        else:
-            raw_bytes = bytes(buf)
-            byte_len = len(raw_bytes)
-            buf = to_js(raw_bytes)
-
-        if byte_len <= 0 or byte_len > MAX_AVATAR_BYTES:
-            return json_response(
-                {"ok": False, "error": "大頭照壓縮後須小於 512 KB"}, 400
-            )
+        buf, content_type, ext, img_err = await self._read_and_validate_image_upload(
+            request,
+            MAX_AVATAR_BYTES,
+            "大頭照壓縮後須小於 512 KB",
+            "大頭照僅支援真實 WebP、JPG、PNG 圖片格式",
+        )
+        if img_err:
+            return img_err
 
         old_row = row_to_dict(
             await self.env.DB.prepare(
@@ -2934,7 +3154,6 @@ class Default(WorkerEntrypoint):
         ) or {}
         old_key = str(old_row.get("avatar_r2_key") or "")
 
-        ext = ALLOWED_IMAGE_TYPES[content_type]
         new_key = f"avatars/{user['id']}/{secrets.token_hex(16)}.{ext}"
         await bucket.put(
             new_key,
@@ -3081,6 +3300,8 @@ class Default(WorkerEntrypoint):
                     "headers": {
                         "Content-Type": content_type,
                         "Cache-Control": "private, max-age=31536000, immutable",
+                        "X-Content-Type-Options": "nosniff",
+                        "Content-Security-Policy": "default-src 'none'; sandbox",
                     },
                 }
             ),
@@ -3397,33 +3618,14 @@ class Default(WorkerEntrypoint):
                 {"ok": False, "error": "尚未在 wrangler.jsonc 設定 MEDIA (R2) 儲存空間"}, 500
             )
 
-        content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if content_type not in ALLOWED_IMAGE_TYPES:
-            return json_response(
-                {"ok": False, "error": "僅支援 WebP、JPG、PNG 圖片格式"}, 400
-            )
+        buf, content_type, ext, img_err = await self._read_and_validate_image_upload(
+            request,
+            MAX_IMAGE_BYTES,
+            "單張圖片不可為空且須小於 5 MB",
+        )
+        if img_err:
+            return img_err
 
-        if hasattr(request, "js_object") and hasattr(request.js_object, "arrayBuffer"):
-            buf = await request.js_object.arrayBuffer()
-        elif hasattr(request, "array_buffer"):
-            buf = await request.array_buffer()
-        elif hasattr(request, "bytes"):
-            buf = await request.bytes()
-        else:
-            return json_response({"ok": False, "error": "無法讀取上傳的圖片內容"}, 500)
-
-        if hasattr(buf, "byteLength"):
-            byte_len = int(buf.byteLength)
-        else:
-            raw_bytes = bytes(buf)
-            byte_len = len(raw_bytes)
-            buf = to_js(raw_bytes)
-        if byte_len <= 0 or byte_len > MAX_IMAGE_BYTES:
-            return json_response(
-                {"ok": False, "error": "單張圖片不可為空且須小於 5 MB"}, 400
-            )
-
-        ext = ALLOWED_IMAGE_TYPES[content_type]
         key = f"gpx/images/{user['id']}/{secrets.token_hex(16)}.{ext}"
         await bucket.put(
             key,
@@ -3466,6 +3668,8 @@ class Default(WorkerEntrypoint):
                     "headers": {
                         "Content-Type": content_type,
                         "Cache-Control": "private, max-age=31536000, immutable",
+                        "X-Content-Type-Options": "nosniff",
+                        "Content-Security-Policy": "default-src 'none'; sandbox",
                     },
                 }
             ),
@@ -6076,33 +6280,14 @@ class Default(WorkerEntrypoint):
                 {"ok": False, "error": "尚未在 wrangler.jsonc 設定 MEDIA (R2) 儲存空間"}, 500
             )
 
-        content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if content_type not in ALLOWED_IMAGE_TYPES:
-            return json_response(
-                {"ok": False, "error": "僅支援 WebP、JPG、PNG 圖片格式"}, 400
-            )
+        buf, content_type, ext, img_err = await self._read_and_validate_image_upload(
+            request,
+            MAX_IMAGE_BYTES,
+            "單張圖片不可為空且須小於 5 MB",
+        )
+        if img_err:
+            return img_err
 
-        if hasattr(request, "js_object") and hasattr(request.js_object, "arrayBuffer"):
-            buf = await request.js_object.arrayBuffer()
-        elif hasattr(request, "array_buffer"):
-            buf = await request.array_buffer()
-        elif hasattr(request, "bytes"):
-            buf = await request.bytes()
-        else:
-            return json_response({"ok": False, "error": "無法讀取上傳的圖片內容"}, 500)
-
-        if hasattr(buf, "byteLength"):
-            byte_len = int(buf.byteLength)
-        else:
-            raw_bytes = bytes(buf)
-            byte_len = len(raw_bytes)
-            buf = to_js(raw_bytes)
-        if byte_len <= 0 or byte_len > MAX_IMAGE_BYTES:
-            return json_response(
-                {"ok": False, "error": "單張圖片不可為空且須小於 5 MB"}, 400
-            )
-
-        ext = ALLOWED_IMAGE_TYPES[content_type]
         key = f"feedback/images/{user['id']}/{secrets.token_hex(16)}.{ext}"
         await bucket.put(
             key,
@@ -6149,6 +6334,8 @@ class Default(WorkerEntrypoint):
                     "headers": {
                         "Content-Type": content_type,
                         "Cache-Control": "private, max-age=31536000, immutable",
+                        "X-Content-Type-Options": "nosniff",
+                        "Content-Security-Policy": "default-src 'none'; sandbox",
                     },
                 }
             ),
@@ -6595,11 +6782,993 @@ class Default(WorkerEntrypoint):
         ).bind(report_id).run()
         return json_response({"ok": True, "message": "已刪除此筆意見回報"})
 
+    # ===== 個人技術筆記與分享群組 API =====
+    async def _ensure_tech_notes_tables(self):
+        if getattr(self, "_tech_notes_tables_ready", False):
+            return
+        await self.env.DB.prepare(
+            """
+            CREATE TABLE IF NOT EXISTS tech_notes (
+              id TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL,
+              title TEXT NOT NULL,
+              category TEXT NOT NULL DEFAULT '未分類',
+              tags_json TEXT NOT NULL DEFAULT '[]',
+              summary TEXT NOT NULL DEFAULT '',
+              content_md TEXT NOT NULL DEFAULT '',
+              image_keys_json TEXT NOT NULL DEFAULT '[]',
+              visibility TEXT NOT NULL DEFAULT 'private',
+              created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+              updated_at TEXT DEFAULT (datetime('now', '+8 hours')),
+              FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        ).run()
+        await self.env.DB.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_tech_notes_user_updated ON tech_notes(user_id, updated_at DESC)"
+        ).run()
+        await self.env.DB.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_tech_notes_visibility_updated ON tech_notes(visibility, updated_at DESC)"
+        ).run()
+        await self.env.DB.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_tech_notes_category ON tech_notes(category)"
+        ).run()
+        await self.env.DB.prepare(
+            """
+            CREATE TABLE IF NOT EXISTS tech_note_shares (
+              note_id TEXT NOT NULL,
+              target_user_id TEXT NOT NULL,
+              created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+              PRIMARY KEY (note_id, target_user_id),
+              FOREIGN KEY (note_id) REFERENCES tech_notes(id) ON DELETE CASCADE,
+              FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        ).run()
+        await self.env.DB.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_tech_note_shares_target ON tech_note_shares(target_user_id, note_id)"
+        ).run()
+        await self.env.DB.prepare(
+            """
+            CREATE TABLE IF NOT EXISTS tech_note_share_groups (
+              id TEXT PRIMARY KEY,
+              owner_id TEXT NOT NULL,
+              name TEXT NOT NULL,
+              member_ids_json TEXT NOT NULL DEFAULT '[]',
+              created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+              updated_at TEXT DEFAULT (datetime('now', '+8 hours')),
+              FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        ).run()
+        await self.env.DB.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_tech_note_groups_owner ON tech_note_share_groups(owner_id, updated_at DESC)"
+        ).run()
+        await self.env.DB.prepare(
+            """
+            CREATE TABLE IF NOT EXISTS tech_note_group_shares (
+              note_id TEXT NOT NULL,
+              group_id TEXT NOT NULL,
+              created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+              PRIMARY KEY (note_id, group_id),
+              FOREIGN KEY (note_id) REFERENCES tech_notes(id) ON DELETE CASCADE,
+              FOREIGN KEY (group_id) REFERENCES tech_note_share_groups(id) ON DELETE CASCADE
+            )
+            """
+        ).run()
+        await self.env.DB.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_tech_note_group_shares_group ON tech_note_group_shares(group_id, note_id)"
+        ).run()
+        self._tech_notes_tables_ready = True
+
+    def _build_note_preview_text(self, summary: str, content_md: str) -> str:
+        s = str(summary or "").strip()
+        if s:
+            return s[:180]
+        raw = str(content_md or "")
+        raw = re.sub(r"```[\s\S]*?```", " ", raw)
+        raw = re.sub(r"!\[[^\]]*\]\([^)]+\)", " ", raw)
+        raw = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw)
+        raw = re.sub(r"[#>*`~_|-]+", " ", raw)
+        raw = re.sub(r"\s+", " ", raw).strip()
+        return raw[:180]
+
+    def _clean_note_tags(self, raw_tags) -> list:
+        if not isinstance(raw_tags, list):
+            return []
+        cleaned = []
+        for t in raw_tags:
+            s = str(t or "").strip()
+            if not s:
+                continue
+            s = s[:30]
+            if s not in cleaned:
+                cleaned.append(s)
+            if len(cleaned) >= 12:
+                break
+        return cleaned
+
+    def _extract_allowed_note_image_keys(self, content_md: str, raw_keys, own_prefix: str, existing_keys=None) -> list:
+        existing_set = set(existing_keys or [])
+        candidates = []
+        if isinstance(raw_keys, list):
+            candidates.extend(raw_keys)
+        for m in NOTE_IMAGE_KEY_RE.finditer(str(content_md or "")):
+            candidates.append(m.group(1))
+        cleaned = []
+        for k in candidates:
+            if not isinstance(k, str) or ".." in k:
+                continue
+            if not (k.startswith(own_prefix) or k in existing_set):
+                continue
+            if k not in cleaned:
+                cleaned.append(k)
+            if len(cleaned) >= 100:
+                break
+        return cleaned
+
+    async def _can_user_view_note(self, user: dict, note_row: dict) -> bool:
+        if not note_row:
+            return False
+        vis = str(note_row.get("visibility") or "private")
+        if vis == "public":
+            return True
+        if user.get("role") == "guest":
+            return False
+        if note_row.get("user_id") == user["id"]:
+            return True
+        if vis != "shared":
+            return False
+
+        direct = await self.env.DB.prepare(
+            "SELECT 1 AS ok FROM tech_note_shares WHERE note_id = ? AND target_user_id = ? LIMIT 1"
+        ).bind(note_row["id"], user["id"]).first()
+        if not is_nullish(direct):
+            return True
+
+        g_res = await self.env.DB.prepare(
+            """
+            SELECT g.member_ids_json
+            FROM tech_note_group_shares gs
+            INNER JOIN tech_note_share_groups g ON g.id = gs.group_id
+            WHERE gs.note_id = ?
+            """
+        ).bind(note_row["id"]).all()
+        for g_row in rows_to_list(g_res):
+            mids = safe_json_loads(g_row.get("member_ids_json"), [])
+            if isinstance(mids, list) and user["id"] in mids:
+                return True
+        return False
+
+    async def _validate_member_ids(self, raw_ids, exclude_user_id: str) -> list:
+        if not isinstance(raw_ids, list):
+            return []
+        unique_ids = []
+        for uid in raw_ids:
+            s = str(uid or "").strip()
+            if s and s != exclude_user_id and s not in unique_ids:
+                unique_ids.append(s)
+            if len(unique_ids) >= 200:
+                break
+        if not unique_ids:
+            return []
+        placeholders = ",".join(["?"] * len(unique_ids))
+        res = await self.env.DB.prepare(
+            f"""
+            SELECT id
+            FROM users
+            WHERE id IN ({placeholders})
+              AND status = 'approved'
+              AND role IN ('member', 'admin')
+            """
+        ).bind(*unique_ids).all()
+        valid_set = {r["id"] for r in rows_to_list(res)}
+        return [uid for uid in unique_ids if uid in valid_set]
+
+    async def _validate_owner_group_ids(self, raw_group_ids, owner_id: str) -> list:
+        if not isinstance(raw_group_ids, list):
+            return []
+        unique_ids = []
+        for gid in raw_group_ids:
+            s = str(gid or "").strip()
+            if s and s not in unique_ids:
+                unique_ids.append(s)
+            if len(unique_ids) >= 50:
+                break
+        if not unique_ids:
+            return []
+        placeholders = ",".join(["?"] * len(unique_ids))
+        res = await self.env.DB.prepare(
+            f"""
+            SELECT id
+            FROM tech_note_share_groups
+            WHERE owner_id = ? AND id IN ({placeholders})
+            """
+        ).bind(owner_id, *unique_ids).all()
+        valid_set = {r["id"] for r in rows_to_list(res)}
+        return [gid for gid in unique_ids if gid in valid_set]
+
+    async def _sync_note_shares(self, note_id: str, visibility: str, user_ids: list, group_ids: list):
+        await self.env.DB.prepare(
+            "DELETE FROM tech_note_shares WHERE note_id = ?"
+        ).bind(note_id).run()
+        await self.env.DB.prepare(
+            "DELETE FROM tech_note_group_shares WHERE note_id = ?"
+        ).bind(note_id).run()
+        if visibility != "shared":
+            return
+        for uid in user_ids:
+            await self.env.DB.prepare(
+                "INSERT OR IGNORE INTO tech_note_shares (note_id, target_user_id) VALUES (?, ?)"
+            ).bind(note_id, uid).run()
+        for gid in group_ids:
+            await self.env.DB.prepare(
+                "INSERT OR IGNORE INTO tech_note_group_shares (note_id, group_id) VALUES (?, ?)"
+            ).bind(note_id, gid).run()
+
+    async def _get_note_share_details(self, note_id: str) -> dict:
+        u_res = await self.env.DB.prepare(
+            """
+            SELECT u.id, u.display_name, u.username,
+                   COALESCE(p.avatar_r2_key, '') AS avatar_r2_key
+            FROM tech_note_shares s
+            INNER JOIN users u ON u.id = s.target_user_id
+            LEFT JOIN user_profiles p ON p.user_id = u.id
+            WHERE s.note_id = ? AND u.status = 'approved' AND u.role IN ('member', 'admin')
+            ORDER BY u.display_name ASC
+            """
+        ).bind(note_id).all()
+        shared_users = [
+            {
+                "id": r["id"],
+                "display_name": r.get("display_name") or r.get("username") or "",
+                "username": r.get("username") or "",
+                "avatar_url": avatar_url_from_key(r.get("avatar_r2_key") or ""),
+            }
+            for r in rows_to_list(u_res)
+        ]
+
+        g_res = await self.env.DB.prepare(
+            """
+            SELECT g.id, g.name, g.member_ids_json
+            FROM tech_note_group_shares gs
+            INNER JOIN tech_note_share_groups g ON g.id = gs.group_id
+            WHERE gs.note_id = ?
+            ORDER BY g.name ASC
+            """
+        ).bind(note_id).all()
+        shared_groups = []
+        for r in rows_to_list(g_res):
+            mids = safe_json_loads(r.get("member_ids_json"), [])
+            if not isinstance(mids, list):
+                mids = []
+            shared_groups.append(
+                {
+                    "id": r["id"],
+                    "name": r.get("name") or "",
+                    "member_count": len(mids),
+                }
+            )
+        return {
+            "shared_user_ids": [u["id"] for u in shared_users],
+            "shared_users": shared_users,
+            "shared_group_ids": [g["id"] for g in shared_groups],
+            "shared_groups": shared_groups,
+        }
+
+    def _serialize_note_summary(self, row: dict, user: dict, share_meta=None) -> dict:
+        is_mine = user.get("role") != "guest" and row.get("user_id") == user["id"]
+        tags = safe_json_loads(row.get("tags_json"), [])
+        if not isinstance(tags, list):
+            tags = []
+        meta = share_meta or {}
+        return {
+            "id": row["id"],
+            "user_id": row["user_id"],
+            "title": row.get("title") or "未命名筆記",
+            "category": row.get("category") or "未分類",
+            "tags": tags,
+            "summary": row.get("summary") or "",
+            "preview_text": self._build_note_preview_text(
+                row.get("summary") or "", row.get("content_md") or ""
+            ),
+            "visibility": row.get("visibility") or "private",
+            "author_name": row.get("author_name") or "未知會員",
+            "author_username": row.get("author_username") or "",
+            "author_avatar_url": avatar_url_from_key(row.get("author_avatar_r2_key") or ""),
+            "is_mine": is_mine,
+            "can_edit": is_mine,
+            "shared_user_count": int(meta.get("user_count", 0)),
+            "shared_group_count": int(meta.get("group_count", 0)),
+            "shared_via": meta.get("shared_via") or "",
+            "created_at": row.get("created_at") or "",
+            "updated_at": row.get("updated_at") or "",
+        }
+
+    async def handle_notes_upload_image(self, request):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+
+        bucket = self.get_media_bucket()
+        if bucket is None:
+            return json_response(
+                {"ok": False, "error": "尚未在 wrangler.jsonc 設定 MEDIA (R2) 儲存空間"}, 500
+            )
+
+        buf, content_type, ext, img_err = await self._read_and_validate_image_upload(
+            request,
+            MAX_IMAGE_BYTES,
+            "單張圖片不可為空且須小於 5 MB",
+        )
+        if img_err:
+            return img_err
+
+        key = f"notes/images/{user['id']}/{secrets.token_hex(16)}.{ext}"
+        await bucket.put(
+            key,
+            buf,
+            to_js_obj({"httpMetadata": {"contentType": content_type}}),
+        )
+        return json_response(
+            {"ok": True, "key": key, "url": f"/api/notes/media/{key}"},
+            status=201,
+        )
+
+    async def handle_notes_get_media(self, request, media_key: str):
+        user, err = await self.require_login(request)
+        if err:
+            return err
+
+        if not media_key.startswith("notes/images/") or ".." in media_key:
+            return json_response({"ok": False, "error": "無效的圖片路徑"}, 400)
+
+        is_owner = (
+            user.get("role") != "guest"
+            and media_key.startswith(f"notes/images/{user['id']}/")
+        )
+        if not is_owner:
+            await self._ensure_tech_notes_tables()
+            like_pat = f"%{media_key}%"
+            note_res = await self.env.DB.prepare(
+                """
+                SELECT id, user_id, visibility
+                FROM tech_notes
+                WHERE image_keys_json LIKE ? OR content_md LIKE ?
+                LIMIT 10
+                """
+            ).bind(like_pat, like_pat).all()
+            allowed = False
+            for nrow in rows_to_list(note_res):
+                if await self._can_user_view_note(user, nrow):
+                    allowed = True
+                    break
+            if not allowed:
+                return json_response({"ok": False, "error": "無權限檢視此筆記圖片"}, 403)
+
+        bucket = self.get_media_bucket()
+        if bucket is None:
+            return json_response({"ok": False, "error": "未設定 R2 儲存空間"}, 500)
+
+        obj = await bucket.get(media_key)
+        if is_nullish(obj):
+            return json_response({"ok": False, "error": "找不到圖片"}, 404)
+
+        content_type = "image/webp"
+        http_meta = getattr(obj, "httpMetadata", None)
+        if not is_nullish(http_meta):
+            meta_ct = getattr(http_meta, "contentType", None)
+            if not is_nullish(meta_ct) and str(meta_ct):
+                content_type = str(meta_ct)
+
+        return JsResponse.new(
+            obj.body,
+            to_js_obj(
+                {
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": content_type,
+                        "Cache-Control": "private, max-age=31536000, immutable",
+                        "X-Content-Type-Options": "nosniff",
+                        "Content-Security-Policy": "default-src 'none'; sandbox",
+                    },
+                }
+            ),
+        )
+
+    async def handle_notes_list_members(self, request):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+
+        res = await self.env.DB.prepare(
+            """
+            SELECT u.id, u.username, u.display_name,
+                   COALESCE(p.avatar_r2_key, '') AS avatar_r2_key
+            FROM users u
+            LEFT JOIN user_profiles p ON p.user_id = u.id
+            WHERE u.status = 'approved'
+              AND u.role IN ('member', 'admin')
+              AND u.id != ?
+            ORDER BY u.display_name ASC, u.username ASC
+            LIMIT 500
+            """
+        ).bind(user["id"]).all()
+        members = [
+            {
+                "id": r["id"],
+                "username": r.get("username") or "",
+                "display_name": r.get("display_name") or r.get("username") or "",
+                "avatar_url": avatar_url_from_key(r.get("avatar_r2_key") or ""),
+            }
+            for r in rows_to_list(res)
+        ]
+        return json_response({"ok": True, "members": members})
+
+    async def handle_notes_list_groups(self, request):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        res = await self.env.DB.prepare(
+            """
+            SELECT id, owner_id, name, member_ids_json, created_at, updated_at
+            FROM tech_note_share_groups
+            WHERE owner_id = ?
+            ORDER BY updated_at DESC, name ASC
+            LIMIT 100
+            """
+        ).bind(user["id"]).all()
+        groups = []
+        for r in rows_to_list(res):
+            mids = safe_json_loads(r.get("member_ids_json"), [])
+            if not isinstance(mids, list):
+                mids = []
+            groups.append(
+                {
+                    "id": r["id"],
+                    "name": r.get("name") or "",
+                    "member_ids": mids,
+                    "member_count": len(mids),
+                    "created_at": r.get("created_at") or "",
+                    "updated_at": r.get("updated_at") or "",
+                }
+            )
+        return json_response({"ok": True, "groups": groups})
+
+    async def handle_notes_create_group(self, request):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        body = await read_json_body(request)
+        if body is None:
+            return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
+
+        name = str(body.get("name", "")).strip()
+        if not (1 <= len(name) <= 50):
+            return json_response({"ok": False, "error": "群組名稱需為 1～50 字"}, 400)
+
+        member_ids = await self._validate_member_ids(body.get("member_ids") or [], user["id"])
+        group_id = secrets.token_hex(16)
+        await self.env.DB.prepare(
+            """
+            INSERT INTO tech_note_share_groups (id, owner_id, name, member_ids_json)
+            VALUES (?, ?, ?, ?)
+            """
+        ).bind(
+            group_id,
+            user["id"],
+            name,
+            json.dumps(member_ids, ensure_ascii=False),
+        ).run()
+
+        saved = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT id, name, member_ids_json, created_at, updated_at FROM tech_note_share_groups WHERE id = ? LIMIT 1"
+            ).bind(group_id).first()
+        )
+        return json_response(
+            {
+                "ok": True,
+                "group": {
+                    "id": saved["id"],
+                    "name": saved["name"],
+                    "member_ids": member_ids,
+                    "member_count": len(member_ids),
+                    "created_at": saved.get("created_at") or "",
+                    "updated_at": saved.get("updated_at") or "",
+                },
+            },
+            status=201,
+        )
+
+    async def handle_notes_update_group(self, request, group_id: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        existing = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT id, owner_id FROM tech_note_share_groups WHERE id = ? LIMIT 1"
+            ).bind(group_id).first()
+        )
+        if existing is None:
+            return json_response({"ok": False, "error": "找不到這個分享群組"}, 404)
+        if existing["owner_id"] != user["id"]:
+            return json_response({"ok": False, "error": "無權限修改他人的分享群組"}, 403)
+
+        body = await read_json_body(request)
+        if body is None:
+            return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
+
+        name = str(body.get("name", "")).strip()
+        if not (1 <= len(name) <= 50):
+            return json_response({"ok": False, "error": "群組名稱需為 1～50 字"}, 400)
+
+        member_ids = await self._validate_member_ids(body.get("member_ids") or [], user["id"])
+        await self.env.DB.prepare(
+            """
+            UPDATE tech_note_share_groups
+            SET name = ?,
+                member_ids_json = ?,
+                updated_at = datetime('now', '+8 hours')
+            WHERE id = ?
+            """
+        ).bind(name, json.dumps(member_ids, ensure_ascii=False), group_id).run()
+
+        saved = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT id, name, member_ids_json, created_at, updated_at FROM tech_note_share_groups WHERE id = ? LIMIT 1"
+            ).bind(group_id).first()
+        )
+        return json_response(
+            {
+                "ok": True,
+                "group": {
+                    "id": saved["id"],
+                    "name": saved["name"],
+                    "member_ids": member_ids,
+                    "member_count": len(member_ids),
+                    "created_at": saved.get("created_at") or "",
+                    "updated_at": saved.get("updated_at") or "",
+                },
+            }
+        )
+
+    async def handle_notes_delete_group(self, request, group_id: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        existing = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT id, owner_id FROM tech_note_share_groups WHERE id = ? LIMIT 1"
+            ).bind(group_id).first()
+        )
+        if existing is None:
+            return json_response({"ok": False, "error": "找不到這個分享群組"}, 404)
+        if existing["owner_id"] != user["id"]:
+            return json_response({"ok": False, "error": "無權限刪除他人的分享群組"}, 403)
+
+        await self.env.DB.prepare(
+            "DELETE FROM tech_note_group_shares WHERE group_id = ?"
+        ).bind(group_id).run()
+        await self.env.DB.prepare(
+            "DELETE FROM tech_note_share_groups WHERE id = ?"
+        ).bind(group_id).run()
+        return json_response({"ok": True, "message": "已刪除分享群組"})
+
+    async def handle_notes_list(self, request):
+        user, err = await self.require_login(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        if user.get("role") == "guest":
+            res = await self.env.DB.prepare(
+                """
+                SELECT n.id, n.user_id, n.title, n.category, n.tags_json,
+                       n.summary, n.content_md, n.visibility,
+                       n.created_at, n.updated_at,
+                       COALESCE(u.display_name, '未知會員') AS author_name,
+                       COALESCE(u.username, '') AS author_username,
+                       COALESCE(p.avatar_r2_key, '') AS author_avatar_r2_key
+                FROM tech_notes n
+                LEFT JOIN users u ON u.id = n.user_id
+                LEFT JOIN user_profiles p ON p.user_id = n.user_id
+                WHERE n.visibility = 'public'
+                ORDER BY n.updated_at DESC, n.created_at DESC
+                LIMIT 300
+                """
+            ).all()
+            notes = [self._serialize_note_summary(r, user) for r in rows_to_list(res)]
+            return json_response({"ok": True, "notes": notes})
+
+        uid = user["id"]
+
+        # 1. 找出所有「指定分享給我」的 note_id 與來源說明（直接指定 vs 群組）
+        shared_via_map = {}
+        direct_res = await self.env.DB.prepare(
+            "SELECT note_id FROM tech_note_shares WHERE target_user_id = ?"
+        ).bind(uid).all()
+        for r in rows_to_list(direct_res):
+            shared_via_map[r["note_id"]] = "指定分享"
+
+        group_res = await self.env.DB.prepare(
+            """
+            SELECT gs.note_id, g.name, g.member_ids_json
+            FROM tech_note_group_shares gs
+            INNER JOIN tech_note_share_groups g ON g.id = gs.group_id
+            WHERE g.member_ids_json LIKE ?
+            """
+        ).bind(f"%{uid}%").all()
+        for r in rows_to_list(group_res):
+            mids = safe_json_loads(r.get("member_ids_json"), [])
+            if isinstance(mids, list) and uid in mids:
+                nid = r["note_id"]
+                gname = r.get("name") or "群組"
+                if nid not in shared_via_map:
+                    shared_via_map[nid] = f"群組：{gname}"
+
+        # 2. 統計我自己建立的筆記之分享對象數量
+        my_share_counts = {}
+        my_u_res = await self.env.DB.prepare(
+            """
+            SELECT s.note_id, COUNT(*) AS cnt
+            FROM tech_note_shares s
+            INNER JOIN tech_notes n ON n.id = s.note_id
+            WHERE n.user_id = ?
+            GROUP BY s.note_id
+            """
+        ).bind(uid).all()
+        for r in rows_to_list(my_u_res):
+            my_share_counts.setdefault(r["note_id"], {"user_count": 0, "group_count": 0})
+            my_share_counts[r["note_id"]]["user_count"] = int(r.get("cnt") or 0)
+
+        my_g_res = await self.env.DB.prepare(
+            """
+            SELECT gs.note_id, COUNT(*) AS cnt
+            FROM tech_note_group_shares gs
+            INNER JOIN tech_notes n ON n.id = gs.note_id
+            WHERE n.user_id = ?
+            GROUP BY gs.note_id
+            """
+        ).bind(uid).all()
+        for r in rows_to_list(my_g_res):
+            my_share_counts.setdefault(r["note_id"], {"user_count": 0, "group_count": 0})
+            my_share_counts[r["note_id"]]["group_count"] = int(r.get("cnt") or 0)
+
+        # 3. 讀取所有我的筆記 ＋ 公開筆記 ＋ 分享給我的筆記
+        shared_ids = list(shared_via_map.keys())
+        if shared_ids:
+            placeholders = ",".join(["?"] * len(shared_ids))
+            res = await self.env.DB.prepare(
+                f"""
+                SELECT n.id, n.user_id, n.title, n.category, n.tags_json,
+                       n.summary, n.content_md, n.visibility,
+                       n.created_at, n.updated_at,
+                       COALESCE(u.display_name, '未知會員') AS author_name,
+                       COALESCE(u.username, '') AS author_username,
+                       COALESCE(p.avatar_r2_key, '') AS author_avatar_r2_key
+                FROM tech_notes n
+                LEFT JOIN users u ON u.id = n.user_id
+                LEFT JOIN user_profiles p ON p.user_id = n.user_id
+                WHERE n.user_id = ?
+                   OR n.visibility = 'public'
+                   OR (n.visibility = 'shared' AND n.id IN ({placeholders}))
+                ORDER BY n.updated_at DESC, n.created_at DESC
+                LIMIT 400
+                """
+            ).bind(uid, *shared_ids).all()
+        else:
+            res = await self.env.DB.prepare(
+                """
+                SELECT n.id, n.user_id, n.title, n.category, n.tags_json,
+                       n.summary, n.content_md, n.visibility,
+                       n.created_at, n.updated_at,
+                       COALESCE(u.display_name, '未知會員') AS author_name,
+                       COALESCE(u.username, '') AS author_username,
+                       COALESCE(p.avatar_r2_key, '') AS author_avatar_r2_key
+                FROM tech_notes n
+                LEFT JOIN users u ON u.id = n.user_id
+                LEFT JOIN user_profiles p ON p.user_id = n.user_id
+                WHERE n.user_id = ? OR n.visibility = 'public'
+                ORDER BY n.updated_at DESC, n.created_at DESC
+                LIMIT 400
+                """
+            ).bind(uid).all()
+
+        notes = []
+        for r in rows_to_list(res):
+            meta = dict(my_share_counts.get(r["id"]) or {})
+            if r["user_id"] != uid and r.get("visibility") == "shared":
+                meta["shared_via"] = shared_via_map.get(r["id"], "指定分享")
+            notes.append(self._serialize_note_summary(r, user, share_meta=meta))
+
+        return json_response({"ok": True, "notes": notes})
+
+    async def handle_notes_get(self, request, note_id: str):
+        user, err = await self.require_login(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        row = row_to_dict(
+            await self.env.DB.prepare(
+                """
+                SELECT n.id, n.user_id, n.title, n.category, n.tags_json,
+                       n.summary, n.content_md, n.image_keys_json, n.visibility,
+                       n.created_at, n.updated_at,
+                       COALESCE(u.display_name, '未知會員') AS author_name,
+                       COALESCE(u.username, '') AS author_username,
+                       COALESCE(p.avatar_r2_key, '') AS author_avatar_r2_key
+                FROM tech_notes n
+                LEFT JOIN users u ON u.id = n.user_id
+                LEFT JOIN user_profiles p ON p.user_id = n.user_id
+                WHERE n.id = ?
+                LIMIT 1
+                """
+            ).bind(note_id).first()
+        )
+        if row is None:
+            return json_response({"ok": False, "error": "找不到這篇技術筆記"}, 404)
+
+        if not await self._can_user_view_note(user, row):
+            return json_response({"ok": False, "error": "無權限檢視這篇筆記"}, 403)
+
+        note_dict = self._serialize_note_summary(row, user)
+        note_dict["content_md"] = row.get("content_md") or ""
+        if note_dict["is_mine"]:
+            share_details = await self._get_note_share_details(note_id)
+            note_dict.update(share_details)
+            note_dict["shared_user_count"] = len(share_details["shared_user_ids"])
+            note_dict["shared_group_count"] = len(share_details["shared_group_ids"])
+        return json_response({"ok": True, "note": note_dict})
+
+    async def handle_notes_create(self, request):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        body = await read_json_body(request)
+        if body is None:
+            return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
+
+        title = str(body.get("title", "")).strip()
+        category = str(body.get("category", "")).strip() or "未分類"
+        summary = str(body.get("summary", "")).strip()[:300]
+        content_md = str(body.get("content_md", ""))
+        visibility = str(body.get("visibility", "private")).strip().lower()
+
+        if not (1 <= len(title) <= 120):
+            return json_response({"ok": False, "error": "筆記標題需為 1～120 字"}, 400)
+        if len(category) > 40:
+            return json_response({"ok": False, "error": "分類名稱不可超過 40 字"}, 400)
+        if len(content_md) > 200_000:
+            return json_response({"ok": False, "error": "單篇筆記內容不可超過 200,000 字元"}, 400)
+        if visibility not in ALLOWED_NOTE_VISIBILITIES:
+            return json_response({"ok": False, "error": "無效的隱私權限設定"}, 400)
+
+        tags = self._clean_note_tags(body.get("tags") or [])
+        own_prefix = f"notes/images/{user['id']}/"
+        image_keys = self._extract_allowed_note_image_keys(
+            content_md, body.get("image_keys"), own_prefix
+        )
+
+        shared_user_ids = []
+        shared_group_ids = []
+        if visibility == "shared":
+            shared_user_ids = await self._validate_member_ids(
+                body.get("shared_user_ids") or [], user["id"]
+            )
+            shared_group_ids = await self._validate_owner_group_ids(
+                body.get("shared_group_ids") or [], user["id"]
+            )
+
+        note_id = secrets.token_hex(16)
+        await self.env.DB.prepare(
+            """
+            INSERT INTO tech_notes (
+              id, user_id, title, category, tags_json, summary,
+              content_md, image_keys_json, visibility
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        ).bind(
+            note_id,
+            user["id"],
+            title,
+            category,
+            json.dumps(tags, ensure_ascii=False),
+            summary,
+            content_md,
+            json.dumps(image_keys, ensure_ascii=False),
+            visibility,
+        ).run()
+
+        await self._sync_note_shares(note_id, visibility, shared_user_ids, shared_group_ids)
+
+        saved = row_to_dict(
+            await self.env.DB.prepare(
+                """
+                SELECT n.id, n.user_id, n.title, n.category, n.tags_json,
+                       n.summary, n.content_md, n.image_keys_json, n.visibility,
+                       n.created_at, n.updated_at,
+                       COALESCE(u.display_name, '未知會員') AS author_name,
+                       COALESCE(u.username, '') AS author_username,
+                       COALESCE(p.avatar_r2_key, '') AS author_avatar_r2_key
+                FROM tech_notes n
+                LEFT JOIN users u ON u.id = n.user_id
+                LEFT JOIN user_profiles p ON p.user_id = n.user_id
+                WHERE n.id = ?
+                LIMIT 1
+                """
+            ).bind(note_id).first()
+        )
+        note_dict = self._serialize_note_summary(saved, user)
+        note_dict["content_md"] = saved.get("content_md") or ""
+        share_details = await self._get_note_share_details(note_id)
+        note_dict.update(share_details)
+        note_dict["shared_user_count"] = len(share_details["shared_user_ids"])
+        note_dict["shared_group_count"] = len(share_details["shared_group_ids"])
+        return json_response({"ok": True, "note": note_dict}, status=201)
+
+    async def handle_notes_update(self, request, note_id: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        existing = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT id, user_id, image_keys_json FROM tech_notes WHERE id = ? LIMIT 1"
+            ).bind(note_id).first()
+        )
+        if existing is None:
+            return json_response({"ok": False, "error": "找不到這篇技術筆記"}, 404)
+        if existing["user_id"] != user["id"]:
+            return json_response({"ok": False, "error": "只有筆記作者可以編輯此筆記"}, 403)
+
+        body = await read_json_body(request)
+        if body is None:
+            return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
+
+        title = str(body.get("title", "")).strip()
+        category = str(body.get("category", "")).strip() or "未分類"
+        summary = str(body.get("summary", "")).strip()[:300]
+        content_md = str(body.get("content_md", ""))
+        visibility = str(body.get("visibility", "private")).strip().lower()
+
+        if not (1 <= len(title) <= 120):
+            return json_response({"ok": False, "error": "筆記標題需為 1～120 字"}, 400)
+        if len(category) > 40:
+            return json_response({"ok": False, "error": "分類名稱不可超過 40 字"}, 400)
+        if len(content_md) > 200_000:
+            return json_response({"ok": False, "error": "單篇筆記內容不可超過 200,000 字元"}, 400)
+        if visibility not in ALLOWED_NOTE_VISIBILITIES:
+            return json_response({"ok": False, "error": "無效的隱私權限設定"}, 400)
+
+        tags = self._clean_note_tags(body.get("tags") or [])
+        own_prefix = f"notes/images/{user['id']}/"
+        prev_keys = safe_json_loads(existing.get("image_keys_json"), [])
+        image_keys = self._extract_allowed_note_image_keys(
+            content_md, body.get("image_keys"), own_prefix, existing_keys=prev_keys
+        )
+
+        shared_user_ids = []
+        shared_group_ids = []
+        if visibility == "shared":
+            shared_user_ids = await self._validate_member_ids(
+                body.get("shared_user_ids") or [], user["id"]
+            )
+            shared_group_ids = await self._validate_owner_group_ids(
+                body.get("shared_group_ids") or [], user["id"]
+            )
+
+        await self.env.DB.prepare(
+            """
+            UPDATE tech_notes
+            SET title = ?,
+                category = ?,
+                tags_json = ?,
+                summary = ?,
+                content_md = ?,
+                image_keys_json = ?,
+                visibility = ?,
+                updated_at = datetime('now', '+8 hours')
+            WHERE id = ?
+            """
+        ).bind(
+            title,
+            category,
+            json.dumps(tags, ensure_ascii=False),
+            summary,
+            content_md,
+            json.dumps(image_keys, ensure_ascii=False),
+            visibility,
+            note_id,
+        ).run()
+
+        await self._sync_note_shares(note_id, visibility, shared_user_ids, shared_group_ids)
+
+        saved = row_to_dict(
+            await self.env.DB.prepare(
+                """
+                SELECT n.id, n.user_id, n.title, n.category, n.tags_json,
+                       n.summary, n.content_md, n.image_keys_json, n.visibility,
+                       n.created_at, n.updated_at,
+                       COALESCE(u.display_name, '未知會員') AS author_name,
+                       COALESCE(u.username, '') AS author_username,
+                       COALESCE(p.avatar_r2_key, '') AS author_avatar_r2_key
+                FROM tech_notes n
+                LEFT JOIN users u ON u.id = n.user_id
+                LEFT JOIN user_profiles p ON p.user_id = n.user_id
+                WHERE n.id = ?
+                LIMIT 1
+                """
+            ).bind(note_id).first()
+        )
+        note_dict = self._serialize_note_summary(saved, user)
+        note_dict["content_md"] = saved.get("content_md") or ""
+        share_details = await self._get_note_share_details(note_id)
+        note_dict.update(share_details)
+        note_dict["shared_user_count"] = len(share_details["shared_user_ids"])
+        note_dict["shared_group_count"] = len(share_details["shared_group_ids"])
+        return json_response({"ok": True, "note": note_dict})
+
+    async def handle_notes_delete(self, request, note_id: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_tech_notes_tables()
+
+        existing = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT id, user_id, image_keys_json FROM tech_notes WHERE id = ? LIMIT 1"
+            ).bind(note_id).first()
+        )
+        if existing is None:
+            return json_response({"ok": False, "error": "找不到這篇技術筆記"}, 404)
+        if existing["user_id"] != user["id"]:
+            return json_response({"ok": False, "error": "只有筆記作者可以刪除此筆記"}, 403)
+
+        image_keys = safe_json_loads(existing.get("image_keys_json"), [])
+        bucket = self.get_media_bucket()
+        if bucket is not None and isinstance(image_keys, list):
+            for key in image_keys:
+                if isinstance(key, str) and key.startswith("notes/images/") and ".." not in key:
+                    try:
+                        await bucket.delete(key)
+                    except Exception:
+                        pass
+
+        await self.env.DB.prepare(
+            "DELETE FROM tech_note_shares WHERE note_id = ?"
+        ).bind(note_id).run()
+        await self.env.DB.prepare(
+            "DELETE FROM tech_note_group_shares WHERE note_id = ?"
+        ).bind(note_id).run()
+        await self.env.DB.prepare(
+            "DELETE FROM tech_notes WHERE id = ?"
+        ).bind(note_id).run()
+        return json_response({"ok": True, "message": "已永久刪除此篇技術筆記"})
+
     async def fetch(self, request):
         parsed = urlparse(request.url)
         path = parsed.path
         method = request.method.upper()
         is_https = parsed.scheme == "https"
+
+        # 寫入型 API 同源檢查（CSRF 第二道防線）
+        if path.startswith("/api/") and method in ("POST", "PUT", "PATCH", "DELETE"):
+            if not verify_same_origin(request, parsed):
+                return json_response({"ok": False, "error": "跨站請求遭拒（來源網域不符）"}, 403)
 
         # 會員認證
         if path == "/api/auth/register" and method == "POST":
@@ -6695,6 +7864,40 @@ class Default(WorkerEntrypoint):
                 report_id = sub[:-len("/resolve")].strip("/")
                 if report_id and "/" not in report_id:
                     return await self.handle_feedback_user_confirm_resolved(request, report_id)
+
+        # 個人技術筆記與分享群組
+        if path == "/api/notes/upload-image" and method == "POST":
+            return await self.handle_notes_upload_image(request)
+        if path.startswith("/api/notes/media/") and method == "GET":
+            return await self.handle_notes_get_media(
+                request, path[len("/api/notes/media/"):]
+            )
+        if path == "/api/notes/members" and method == "GET":
+            return await self.handle_notes_list_members(request)
+        if path == "/api/notes/groups" and method == "GET":
+            return await self.handle_notes_list_groups(request)
+        if path == "/api/notes/groups" and method == "POST":
+            return await self.handle_notes_create_group(request)
+        if path.startswith("/api/notes/groups/"):
+            group_id = path[len("/api/notes/groups/"):].strip("/")
+            if group_id and "/" not in group_id:
+                if method == "PUT":
+                    return await self.handle_notes_update_group(request, group_id)
+                if method == "DELETE":
+                    return await self.handle_notes_delete_group(request, group_id)
+        if path == "/api/notes" and method == "GET":
+            return await self.handle_notes_list(request)
+        if path == "/api/notes" and method == "POST":
+            return await self.handle_notes_create(request)
+        if path.startswith("/api/notes/"):
+            note_id = path[len("/api/notes/"):].strip("/")
+            if note_id and "/" not in note_id:
+                if method == "GET":
+                    return await self.handle_notes_get(request, note_id)
+                if method == "PUT":
+                    return await self.handle_notes_update(request, note_id)
+                if method == "DELETE":
+                    return await self.handle_notes_delete(request, note_id)
 
         # GPX 共享紀錄庫
         if path == "/api/gpx/upload-image" and method == "POST":

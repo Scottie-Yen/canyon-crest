@@ -1920,6 +1920,17 @@ class Default(WorkerEntrypoint):
 
         return buf, detected_ct, ALLOWED_IMAGE_TYPES[detected_ct], None
 
+    async def _get_pending_users_count(self) -> int:
+        try:
+            row = row_to_dict(
+                await self.env.DB.prepare(
+                    "SELECT COUNT(*) AS cnt FROM users WHERE status = 'pending'"
+                ).first()
+            )
+            return int((row or {}).get("cnt") or 0)
+        except Exception:
+            return 0
+
     async def create_session(self, user_id: str, remember_me: bool, is_https: bool) -> str:
         now = int(time.time())
         await self.env.DB.prepare(
@@ -2082,8 +2093,18 @@ class Default(WorkerEntrypoint):
 
         cookie_header = await self.create_session(user["id"], remember_me, is_https)
         visibility, _ = await self._get_module_visibility()
+        pending_users_count = (
+            await self._get_pending_users_count()
+            if user.get("role") == "admin"
+            else 0
+        )
         return json_response(
-            {"ok": True, "user": public_user(user), "layout_visibility": visibility},
+            {
+                "ok": True,
+                "user": public_user(user),
+                "layout_visibility": visibility,
+                "pending_users_count": pending_users_count,
+            },
             status=200,
             extra_headers={"Set-Cookie": cookie_header},
         )
@@ -2158,12 +2179,18 @@ class Default(WorkerEntrypoint):
                 "Set-Cookie": build_cookie(raw_token, SESSION_TTL_REMEMBER, is_https)
             }
 
+        pending_users_count = (
+            await self._get_pending_users_count()
+            if user.get("role") == "admin"
+            else 0
+        )
         return json_response(
             {
                 "ok": True,
                 "authenticated": True,
                 "user": public_user(user),
                 "layout_visibility": visibility,
+                "pending_users_count": pending_users_count,
             },
             extra_headers=extra_headers,
         )

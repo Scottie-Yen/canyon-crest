@@ -10,6 +10,7 @@ const authReady = ref(false);
 const authLoading = ref(false);
 const moduleVisibility = ref(createDefaultVisibilityMap());
 const layoutUpdatedAt = ref("");
+const pendingUsersCount = ref(0);
 let fetchMePromise = null;
 
 function applyVisibilityMap(incoming) {
@@ -60,11 +61,16 @@ export function useAuth() {
         const res = await fetch("/api/auth/me", { credentials: "same-origin" });
         const data = await res.json();
         user.value = data.authenticated ? data.user : null;
+        pendingUsersCount.value =
+          data.authenticated && data.user?.role === "admin"
+            ? Number(data.pending_users_count || 0)
+            : 0;
         if (data.layout_visibility) {
           applyVisibilityMap(data.layout_visibility);
         }
       } catch {
         user.value = null;
+        pendingUsersCount.value = 0;
       } finally {
         authReady.value = true;
         fetchMePromise = null;
@@ -98,6 +104,10 @@ export function useAuth() {
     }
   }
 
+  function setPendingUsersCount(count) {
+    pendingUsersCount.value = Math.max(0, Number(count) || 0);
+  }
+
   async function login({ username, password, remember_me }) {
     authLoading.value = true;
     try {
@@ -112,6 +122,8 @@ export function useAuth() {
         throw new Error(data.error || "登入失敗");
       }
       user.value = data.user;
+      pendingUsersCount.value =
+        data.user?.role === "admin" ? Number(data.pending_users_count || 0) : 0;
       if (data.layout_visibility) {
         applyVisibilityMap(data.layout_visibility);
       }
@@ -134,6 +146,7 @@ export function useAuth() {
         throw new Error(data.error || "無法進入遊客模式");
       }
       user.value = data.user;
+      pendingUsersCount.value = 0;
       if (data.layout_visibility) {
         applyVisibilityMap(data.layout_visibility);
       }
@@ -186,6 +199,7 @@ export function useAuth() {
       credentials: "same-origin"
     });
     user.value = null;
+    pendingUsersCount.value = 0;
   }
 
   return {
@@ -198,11 +212,13 @@ export function useAuth() {
     authLoading,
     moduleVisibility,
     layoutUpdatedAt,
+    pendingUsersCount,
     isModuleHiddenForPublic,
     isModuleVisibleToUser,
     fetchMe,
     fetchLayoutVisibility,
     updateModuleVisibility,
+    setPendingUsersCount,
     login,
     loginAsGuest,
     register,

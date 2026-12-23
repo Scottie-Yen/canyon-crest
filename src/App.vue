@@ -12,6 +12,7 @@ const {
   isAdmin,
   isGuest,
   authReady,
+  pendingUsersCount,
   isModuleVisibleToUser,
   isModuleHiddenForPublic,
   fetchMe,
@@ -114,18 +115,32 @@ watch(
   }
 );
 
+let adminPollTimer = null;
+
+function refreshAdminBadgeIfNeeded() {
+  if (!isAdmin.value || document.hidden) return;
+  fetchMe(true);
+}
+
 onMounted(() => {
   fetchMe();
   checkViewport();
   window.addEventListener("resize", checkViewport);
   document.addEventListener("click", handleDocumentClick);
   document.addEventListener("keydown", handleDocumentKeydown);
+  document.addEventListener("visibilitychange", refreshAdminBadgeIfNeeded);
+  adminPollTimer = setInterval(refreshAdminBadgeIfNeeded, 60000);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", checkViewport);
   document.removeEventListener("click", handleDocumentClick);
   document.removeEventListener("keydown", handleDocumentKeydown);
+  document.removeEventListener("visibilitychange", refreshAdminBadgeIfNeeded);
+  if (adminPollTimer) {
+    clearInterval(adminPollTimer);
+    adminPollTimer = null;
+  }
 });
 </script>
 
@@ -168,9 +183,21 @@ onBeforeUnmount(() => {
             v-if="isAdmin"
             to="/admin"
             :class="['admin-nav-btn', { active: route.path === '/admin' }]"
+            :title="
+              pendingUsersCount > 0
+                ? `管理者後台（${pendingUsersCount} 位新帳號待審核）`
+                : '管理者後台'
+            "
           >
             <span>🛡️</span>
             <span class="admin-nav-text">管理者後台</span>
+            <span
+              v-if="pendingUsersCount > 0"
+              class="admin-pending-badge"
+              :aria-label="`${pendingUsersCount} 位待審核帳號申請`"
+            >
+              {{ pendingUsersCount > 99 ? "99+" : pendingUsersCount }}
+            </span>
           </RouterLink>
 
           <span
@@ -372,6 +399,22 @@ onBeforeUnmount(() => {
 
 .admin-nav-btn.active {
   background-color: #0284c7;
+}
+
+.admin-pending-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: #ef4444;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.28);
 }
 
 .guest-mode-pill {

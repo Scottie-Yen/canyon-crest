@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { RouterLink } from "vue-router";
 import { APP_MODULES } from "../constants/modules";
 import { useAuth } from "../composables/useAuth";
@@ -9,7 +9,8 @@ const {
   moduleVisibility,
   layoutUpdatedAt,
   fetchLayoutVisibility,
-  updateModuleVisibility
+  updateModuleVisibility,
+  setPendingUsersCount
 } = useAuth();
 
 const activeTab = ref("users"); // "users" | "feedback" | "layout" | "logs"
@@ -171,6 +172,10 @@ const filteredFeedbackReports = computed(() => {
 const pendingCount = computed(
   () => users.value.filter((u) => u.status === "pending").length
 );
+
+watch(pendingCount, (cnt) => {
+  setPendingUsersCount(cnt);
+});
 
 const permissionCount = computed(() => {
   const counts = { admin: 0, member: 0, guest: 0, rejected: 0 };
@@ -366,6 +371,7 @@ async function loadUsers() {
       throw new Error(data.error || "無法讀取會員資料");
     }
     users.value = data.users || [];
+    setPendingUsersCount(pendingCount.value);
   } catch (err) {
     errorMsg.value = err.message;
   } finally {

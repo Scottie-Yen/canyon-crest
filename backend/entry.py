@@ -1008,6 +1008,100 @@ def find_cross_track_stitched_segment(
     return best_stitched
 
 
+def filter_shortest_route_cluster(match_list: list) -> list:
+    """過濾掉與最短直達路線距離相差過大的大繞路／O 型環線，避免少數繞路樣本拉偏中位數與代表路線。"""
+    if len(match_list) <= 1:
+        return list(match_list)
+    min_dist = min(float(m["distance_m"]) for m in match_list)
+    max_allowed = max(min_dist * 1.65, min_dist + 600.0)
+    filtered = [m for m in match_list if float(m["distance_m"]) <= max_allowed]
+    return filtered or list(match_list)
+
+
+def estimate_forward_from_reverse_matches(rev_matches: list):
+    """
+    當 A → B 方向無直達實測（或僅有繞一大圈的 O 型環線），
+    但 B → A 反方向有直達實測軌跡時，依該段真實距離、反向高低差（上／下坡互換）
+    與該路段實際反向腳程倍率推估 A → B 預估行走時間。
+    """
+    filtered = filter_shortest_route_cluster(rev_matches)
+    if not filtered:
+        return None
+
+    def alpine_effort_mins(dist_km: float, asc_m: float, desc_m: float) -> float:
+        # 台灣高山重裝基準：平路 20 分/km（3 km/h）、爬升 +15 分/100m、下降 +4 分/100m
+        return dist_km * 20.0 + (asc_m / 100.0) * 15.0 + (desc_m / 100.0) * 4.0
+
+    est_mov_vals = []
+    rev_mov_vals = []
+    dist_vals = []
+    fwd_asc_vals = []
+    fwd_desc_vals = []
+    from_ele_vals = []
+    to_ele_vals = []
+
+    for rm in filtered:
+        d_m = float(rm["distance_m"])
+        d_km = d_m / 1000.0
+        rev_asc = max(0.0, float(rm["ascent_m"]))
+        rev_desc = max(0.0, float(rm["descent_m"]))
+        rev_mov_min = max(0.5, float(rm["moving_seconds"]) / 60.0)
+
+        fwd_asc = rev_desc
+        fwd_desc = rev_asc
+
+        rev_theo = max(1.0, alpine_effort_mins(d_km, rev_asc, rev_desc))
+        fwd_theo = max(1.0, alpine_effort_mins(d_km, fwd_asc, fwd_desc))
+        # 以該路段反方向實測腳程校正地形難度（例如碎石陡坡會自然放大倍率）
+        terrain_factor = min(1.8, max(0.65, rev_mov_min / rev_theo))
+        est_fwd_min = max(1.0, fwd_theo * terrain_factor)
+
+        est_mov_vals.append(est_fwd_min)
+        rev_mov_vals.append(rev_mov_min)
+        dist_vals.append(d_m)
+        fwd_asc_vals.append(fwd_asc)
+        fwd_desc_vals.append(fwd_desc)
+        # 反向軌跡的終點是 A（from），起點是 B（to）
+        if rm.get("to_ele_m"):
+            from_ele_vals.append(float(rm["to_ele_m"]))
+        if rm.get("from_ele_m"):
+            to_ele_vals.append(float(rm["from_ele_m"]))
+
+    est_mov_vals.sort()
+    rev_mov_vals.sort()
+    dist_vals.sort()
+    fwd_asc_vals.sort()
+    fwd_desc_vals.sort()
+    from_ele_vals.sort()
+    to_ele_vals.sort()
+
+    med_dist = calc_percentile(dist_vals, 0.5)
+    rep_rev = min(filtered, key=lambda m: abs(float(m["distance_m"]) - med_dist))
+    rep_coords = list(reversed(rep_rev.get("slice_coords") or []))
+
+    return {
+        "sample_count": len(filtered),
+        "summary": {
+            "median_moving_mins": clean_num(calc_percentile(est_mov_vals, 0.5)),
+            "p25_moving_mins": clean_num(calc_percentile(est_mov_vals, 0.25)),
+            "p75_moving_mins": clean_num(calc_percentile(est_mov_vals, 0.75)),
+            "min_moving_mins": clean_num(est_mov_vals[0]),
+            "max_moving_mins": clean_num(est_mov_vals[-1]),
+            "median_distance_km": round(med_dist / 1000.0, 2),
+            "median_ascent_m": int(round(calc_percentile(fwd_asc_vals, 0.5))),
+            "median_descent_m": int(round(calc_percentile(fwd_desc_vals, 0.5))),
+            "from_ele_m": int(round(calc_percentile(from_ele_vals, 0.5))) if from_ele_vals else None,
+            "to_ele_m": int(round(calc_percentile(to_ele_vals, 0.5))) if to_ele_vals else None,
+            "avg_paused_mins": 0,
+        },
+        "representative_coords": rep_coords,
+        "reverse_estimate_info": {
+            "reverse_samples": len(filtered),
+            "reverse_median_mins": clean_num(calc_percentile(rev_mov_vals, 0.5)),
+        },
+    }
+
+
 def compute_topo_stats(items: list):
     if not isinstance(items, list):
         return 0, 0, 0
@@ -6012,53 +6106,70 @@ class Default(WorkerEntrypoint):
                     return seg
             return None
 
+        direct_ab_m = haversine_meters(from_lat, from_lon, to_lat, to_lon)
+
+        def build_match_entry(row, seg):
+            return {
+                "track_id": row["id"],
+                "title": row.get("title") or "未命名軌跡",
+                "route_name": row.get("route_name") or "",
+                "recorded_at": row.get("recorded_at") or "",
+                "note": row.get("note") or "",
+                "author_name": row.get("author_name") or "未知會員",
+                "distance_km": round(seg["distance_m"] / 1000.0, 2),
+                "distance_m": seg["distance_m"],
+                "ascent_m": int(round(seg["ascent_m"])),
+                "descent_m": int(round(seg["descent_m"])),
+                "from_ele_m": int(round(float(seg.get("from_ele_m") or 0))),
+                "to_ele_m": int(round(float(seg.get("to_ele_m") or 0))),
+                "moving_mins": clean_num(seg["moving_seconds"] / 60.0),
+                "moving_seconds": seg["moving_seconds"],
+                "paused_mins": clean_num(seg["paused_seconds"] / 60.0),
+                "avg_speed_kmh": seg["avg_speed_kmh"],
+                "slice_coords": seg["slice_coords"],
+            }
+
         def run_match_pass(rad_m: float):
             found_matches = []
-            rev_cnt = 0
+            rev_matches = []
             for row, packed in parsed_rows:
                 seg = extract_tight_first(
                     packed, from_lat, from_lon, to_lat, to_lon, rad_m
                 )
                 if seg is not None:
-                    found_matches.append(
-                        {
-                            "track_id": row["id"],
-                            "title": row.get("title") or "未命名軌跡",
-                            "route_name": row.get("route_name") or "",
-                            "recorded_at": row.get("recorded_at") or "",
-                            "note": row.get("note") or "",
-                            "author_name": row.get("author_name") or "未知會員",
-                            "distance_km": round(seg["distance_m"] / 1000.0, 2),
-                            "distance_m": seg["distance_m"],
-                            "ascent_m": int(round(seg["ascent_m"])),
-                            "descent_m": int(round(seg["descent_m"])),
-                            "from_ele_m": int(round(float(seg.get("from_ele_m") or 0))),
-                            "to_ele_m": int(round(float(seg.get("to_ele_m") or 0))),
-                            "moving_mins": clean_num(seg["moving_seconds"] / 60.0),
-                            "moving_seconds": seg["moving_seconds"],
-                            "paused_mins": clean_num(seg["paused_seconds"] / 60.0),
-                            "avg_speed_kmh": seg["avg_speed_kmh"],
-                            "slice_coords": seg["slice_coords"],
-                        }
-                    )
-                else:
+                    found_matches.append(build_match_entry(row, seg))
+                # 若沒有正向命中，或正向疑似為大繞路 O 型環線，也同步檢查反方向直達路徑
+                if seg is None or float(seg["distance_m"]) > max(direct_ab_m * 2.2, 600.0):
                     rev = extract_tight_first(
                         packed, to_lat, to_lon, from_lat, from_lon, rad_m
                     )
                     if rev is not None:
-                        rev_cnt += 1
-            return found_matches, rev_cnt
+                        rev_matches.append(build_match_entry(row, rev))
+            return found_matches, rev_matches
 
         used_radius_m = base_radius_m
-        matches, reverse_count = run_match_pass(used_radius_m)
+        matches, rev_matches = run_match_pass(used_radius_m)
         if not matches and used_radius_m < max_auto_radius_m:
             used_radius_m = max_auto_radius_m
-            wider_matches, wider_rev = run_match_pass(used_radius_m)
+            wider_matches, wider_rev_matches = run_match_pass(used_radius_m)
             if wider_matches:
                 matches = wider_matches
-                reverse_count = wider_rev
-            else:
-                reverse_count = max(reverse_count, wider_rev)
+            if len(wider_rev_matches) > len(rev_matches):
+                rev_matches = wider_rev_matches
+
+        # 過濾掉與最短直達路線相差過大的 O 型大繞路
+        matches = filter_shortest_route_cluster(matches)
+        rev_matches = filter_shortest_route_cluster(rev_matches)
+        reverse_count = len(rev_matches)
+
+        min_rev_dist = (
+            min(float(m["distance_m"]) for m in rev_matches) if rev_matches else None
+        )
+        # 若正向唯一命中的是大繞路（比反向直達遠超過 2.2 倍且多出 800m 以上），捨棄大繞路改採近路推估
+        if matches and min_rev_dist is not None:
+            min_fwd_dist = min(float(m["distance_m"]) for m in matches)
+            if min_fwd_dist > max(min_rev_dist * 2.2, min_rev_dist + 800.0):
+                matches = []
 
         if not matches:
             # 跨軌跡岔路自動銜接（2-hop）：當 A、B 分屬不同路線 GPX 但於岔路交會時自動銜接
@@ -6108,7 +6219,12 @@ class Default(WorkerEntrypoint):
             stitched = find_cross_track_stitched_segment(
                 parsed_a, parsed_b, from_lat, from_lon, to_lat, to_lon, max_auto_radius_m
             )
-            if stitched is not None:
+            stitched_is_giant_detour = bool(
+                stitched is not None
+                and min_rev_dist is not None
+                and float(stitched["total_dist_m"]) > max(min_rev_dist * 2.2, min_rev_dist + 800.0)
+            )
+            if stitched is not None and not stitched_is_giant_detour:
                 return json_response(
                     {
                         "ok": True,
@@ -6124,6 +6240,26 @@ class Default(WorkerEntrypoint):
                         "matches": [],
                     }
                 )
+
+            # 若僅有反方向（B → A）直達實測，改以距離＋反轉高低差＋地形腳程推估 A → B
+            if rev_matches:
+                rev_est = estimate_forward_from_reverse_matches(rev_matches)
+                if rev_est is not None:
+                    return json_response(
+                        {
+                            "ok": True,
+                            "found": True,
+                            "reverse_estimated": True,
+                            "reverse_estimate_info": rev_est["reverse_estimate_info"],
+                            "sample_count": rev_est["sample_count"],
+                            "candidate_count": len(rows),
+                            "reverse_count": reverse_count,
+                            "radius_m": int(round(used_radius_m)),
+                            "summary": rev_est["summary"],
+                            "representative_coords": rev_est["representative_coords"],
+                            "matches": [],
+                        }
+                    )
 
             if reverse_count == 0:
                 rev_stitched = find_cross_track_stitched_segment(

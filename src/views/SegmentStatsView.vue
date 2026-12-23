@@ -2920,7 +2920,11 @@ onBeforeUnmount(() => {
         <div class="info-panel-head">
           <h2>路段預測資訊</h2>
           <span v-if="queryResult?.found" class="sample-count-badge">
-            命中 {{ queryResult.sample_count }} 筆樣本
+            {{
+              queryResult.reverse_estimated
+                ? `反向推估（參考 ${queryResult.sample_count} 筆反向軌跡）`
+                : `命中 ${queryResult.sample_count} 筆樣本`
+            }}
           </span>
         </div>
 
@@ -3052,6 +3056,18 @@ onBeforeUnmount(() => {
               <span class="mt-label">累積下降</span>
               <strong class="mt-val">-{{ queryResult.summary.median_descent_m }} m</strong>
             </div>
+          </div>
+
+          <div
+            v-if="queryResult.reverse_estimated && queryResult.reverse_estimate_info"
+            class="reverse-est-strip"
+          >
+            <span>
+              📐 <strong>反向軌跡地形推估</strong>：目前尚無此方向（A → B）的實測 GPX，僅參考
+              <strong>{{ queryResult.reverse_estimate_info.reverse_samples }} 條</strong>
+              反方向（B → A，中位數約
+              {{ formatDurationMins(queryResult.reverse_estimate_info.reverse_median_mins) }}）軌跡之距離與高低差換算推估。若該路段實際地形較陡峭、破碎或有攀爬等難行路況，耗時可能與推估值有落差，建議自行調高倍率預留緩衝。
+            </span>
           </div>
 
           <div
@@ -6922,6 +6938,16 @@ onBeforeUnmount(() => {
 
 .toolbar-gpx:hover {
   background-color: #e0f2fe;
+}
+
+.reverse-est-strip {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .stitch-ref-strip {

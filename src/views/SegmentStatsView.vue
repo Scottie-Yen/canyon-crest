@@ -2778,14 +2778,6 @@ onBeforeUnmount(() => {
           <span v-if="currentCloudPlan" class="cloud-active-badge">
             ☁️ 雲端紀錄・{{ currentCloudPlan.author_name }}（{{ currentCloudPlan.updated_at }}）
           </span>
-          <button
-            v-if="currentCloudPlan"
-            type="button"
-            class="btn-header-new"
-            @click="startNewPlan"
-          >
-            ＋ 開新行程
-          </button>
         </div>
         <p class="seg-subtitle">
           一開始先點選起點 A 與終點 B，之後只要一直點選下一個目標點 B 即可連續接龍排程，支援雲端共享持續編輯與匯出含公式 Excel。

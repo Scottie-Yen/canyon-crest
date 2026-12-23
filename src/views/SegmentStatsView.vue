@@ -1341,6 +1341,41 @@ function getNextPlanDayLabel() {
   return `D${maxNum + 1}`;
 }
 
+const nextPlanDayLabel = computed(() => {
+  const nextDay = planDays.value[activePlanDayIdx.value + 1];
+  return nextDay ? nextDay.dayLabel : getNextPlanDayLabel();
+});
+
+/**
+ * 將目前查出的 A → B 實測路段直接新增到「下一天」（若尚未建立下一天則自動新建並延續前一天最後一站）
+ */
+function addCurrentSegmentToNextDay() {
+  if (!queryResult.value?.found || !pointA.value || !pointB.value) return;
+
+  const currentDay = activePlanDay.value;
+  const nextIdx = activePlanDayIdx.value + 1;
+  if (nextIdx < planDays.value.length) {
+    activePlanDayIdx.value = nextIdx;
+  } else {
+    const nextLabel = getNextPlanDayLabel();
+    const prevStop =
+      currentDay && currentDay.dayLabel !== "D0"
+        ? getLastStopRowInDay(currentDay)
+        : null;
+    const nextRatios = createDefaultPlanRatios();
+    const initRows = prevStop?.name
+      ? [createAutoStartRow(prevStop, nextRatios[0].id)]
+      : [];
+    planDays.value.push(
+      createPlanDay(nextLabel, "上山", "05:30", initRows, nextRatios)
+    );
+    activePlanDayIdx.value = planDays.value.length - 1;
+  }
+
+  draftRatioId.value = activePlanDay.value?.ratios?.[0]?.id || "";
+  addCurrentSegmentToPlan(true);
+}
+
 function addPlanDayZero() {
   if (hasPlanDayZero.value) return;
   planDays.value.unshift(createPlanDay("D0", "車程", "18:30", []));
@@ -3150,6 +3185,13 @@ onBeforeUnmount(() => {
               >
                 ＋ 加入 {{ activePlanDay.dayLabel }} 行程（{{ draftSelectedBaseMins }} 分）
               </button>
+              <button
+                type="button"
+                class="btn-compact atp-btn-next-day"
+                @click="addCurrentSegmentToNextDay"
+              >
+                ＋ 新增到下一天（{{ nextPlanDayLabel }}）
+              </button>
             </div>
           </div>
         </div>
@@ -3185,7 +3227,7 @@ onBeforeUnmount(() => {
         <div>
           <h2 class="plan-title">多日行程時間表規劃</h2>
           <p class="plan-sub">
-            透過右側功能列可隨時儲存／更新至雲端、載入共享行程持續編輯、匯入／下載 .json、複製文字或匯出含動態公式 Excel。
+            透過右側功能列可隨時儲存／更新至雲端、載入共享行程持續編輯或匯出含動態公式 Excel。
           </p>
         </div>
       </div>
@@ -5007,16 +5049,33 @@ onBeforeUnmount(() => {
 .atp-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .atp-btn-main {
-  flex: 1 1 200px;
+  flex: 1 1 180px;
   background: #ea580c;
 }
 
 .atp-btn-main:hover:not(:disabled) {
   background: #c2410c;
+}
+
+.atp-btn-next-day {
+  flex: 1 1 160px;
+  border: 1px solid #0284c7;
+  background: #ffffff;
+  color: #0369a1;
+  font-weight: 700;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.atp-btn-next-day:hover:not(:disabled) {
+  background: #f0f9ff;
+  border-color: #0369a1;
+  color: #075985;
 }
 
 /* ===== 多日實測行程時間表區 ===== */

@@ -515,9 +515,13 @@ def extract_segment_between_points(
         max_single_gap_m = 0.0
         total_gap_m = 0.0
 
-        # 合併同一地點（<= 40m）的連續停頓，單次停留 >= 60 分鐘（山屋過夜／忘關手錶）自動扣除，
-        # 保留 60 分鐘內的正常沿途休息，讓時間貼近一般山友的客觀行程時間（比照上河）
-        long_stop_threshold_sec = 3600
+        # 1. 起點 A／終點 B 半徑 80m 內的停留（如登頂拍照、看日出、山屋整裝／收帳）全部扣除，
+        #    避免把山頂／山屋休息時間誤算進出發或抵達該段的行走時間。
+        # 2. 途中同一區域（<= 100m）連續停頓 >= 10 分鐘（午餐／大休／山屋過夜）自動扣除，
+        #    保留 10 分鐘內的正常沿途喘氣小休，讓時間貼近一般山友的客觀行程時間（比照上河）。
+        endpoint_rest_radius_m = 80.0
+        long_stop_threshold_sec = 600
+        stop_cluster_radius_m = 100.0
         stop_anchor = None
         stop_cluster_pau = 0
 
@@ -556,9 +560,9 @@ def extract_segment_between_points(
             for k in range(span_a + 1, span_b + 1):
                 p_prev = packed_points[k - 1]
                 p_curr = packed_points[k]
-                step_m = haversine_meters(
-                    float(p_prev[0]), float(p_prev[1]), float(p_curr[0]), float(p_curr[1])
-                )
+                prev_lat, prev_lon = float(p_prev[0]), float(p_prev[1])
+                curr_lat, curr_lon = float(p_curr[0]), float(p_curr[1])
+                step_m = haversine_meters(prev_lat, prev_lon, curr_lat, curr_lon)
                 if step_m > 300.0:
                     total_gap_m += step_m
                     if step_m > max_single_gap_m:
@@ -568,25 +572,30 @@ def extract_segment_between_points(
                 d_mov = max(0, int(round(float(p_curr[6]) - float(p_prev[6]))))
                 d_pau = max(0, d_ela - d_mov)
                 if d_pau > 0:
-                    if stop_anchor is None:
-                        stop_anchor = (float(p_prev[0]), float(p_prev[1]))
+                    near_endpoint = (
+                        haversine_meters(prev_lat, prev_lon, from_lat, from_lon) <= endpoint_rest_radius_m
+                        or haversine_meters(prev_lat, prev_lon, to_lat, to_lon) <= endpoint_rest_radius_m
+                        or haversine_meters(curr_lat, curr_lon, from_lat, from_lon) <= endpoint_rest_radius_m
+                        or haversine_meters(curr_lat, curr_lon, to_lat, to_lon) <= endpoint_rest_radius_m
+                    )
+                    if near_endpoint:
+                        flush_stop_cluster()
+                        excluded_long_stop_sec += d_pau
+                    elif stop_anchor is None:
+                        stop_anchor = (prev_lat, prev_lon)
                         stop_cluster_pau = d_pau
                     elif (
-                        haversine_meters(
-                            stop_anchor[0], stop_anchor[1], float(p_curr[0]), float(p_curr[1])
-                        )
-                        <= 40.0
+                        haversine_meters(stop_anchor[0], stop_anchor[1], curr_lat, curr_lon)
+                        <= stop_cluster_radius_m
                     ):
                         stop_cluster_pau += d_pau
                     else:
                         flush_stop_cluster()
-                        stop_anchor = (float(p_prev[0]), float(p_prev[1]))
+                        stop_anchor = (prev_lat, prev_lon)
                         stop_cluster_pau = d_pau
                 elif stop_anchor is not None and (
-                    haversine_meters(
-                        stop_anchor[0], stop_anchor[1], float(p_curr[0]), float(p_curr[1])
-                    )
-                    > 40.0
+                    haversine_meters(stop_anchor[0], stop_anchor[1], curr_lat, curr_lon)
+                    > stop_cluster_radius_m
                 ):
                     flush_stop_cluster()
             flush_stop_cluster()

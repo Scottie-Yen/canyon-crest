@@ -2376,7 +2376,9 @@ function renderItineraryOverlay() {
       }
       if ((row.type === "start" || row.type === "segment") && row.coord) {
         stopNum += 1;
-        const marker = L.marker([row.coord.lat, row.coord.lon], {
+        const stopCoord = { lat: Number(row.coord.lat), lon: Number(row.coord.lon) };
+        const stopName = String(row.name || "").trim();
+        const marker = L.marker([stopCoord.lat, stopCoord.lon], {
           icon: L.divIcon({
             className: "seg-plan-pin",
             html: `<div style="
@@ -2391,6 +2393,7 @@ function renderItineraryOverlay() {
               justify-content: center;
               font-size: 11px;
               font-weight: 800;
+              cursor: pointer;
               box-shadow: 0 2px 6px rgba(15,23,42,0.3);
             ">${stopNum}</div>`,
             iconSize: [22, 22],
@@ -2399,9 +2402,30 @@ function renderItineraryOverlay() {
           interactive: true,
           zIndexOffset: 500
         });
-        marker.bindTooltip(`${day.dayLabel} #${stopNum} ${row.name}`, {
+        marker.bindTooltip(`${day.dayLabel} #${stopNum} ${stopName}（點擊直接設為 A／B 點）`, {
           direction: "top",
           offset: [0, -12]
+        });
+        marker.on("click", (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          if (isDraggingPin || Date.now() < justDraggedUntil) return;
+          if (tracks.value.length === 0) {
+            showToast("請先點擊右側功能列「管理／新增 GPX」匯入至少一條軌跡");
+            return;
+          }
+          if (!pointA.value) {
+            pointA.value = { ...stopCoord };
+            pointB.value = null;
+            queryResult.value = null;
+            hoveredMatchTrackId.value = "";
+            if (stopName) draftFromName.value = stopName;
+            renderQueryOverlay();
+          } else {
+            pointB.value = { ...stopCoord };
+            if (stopName) draftToName.value = stopName;
+            renderQueryOverlay();
+            runPointQuery();
+          }
         });
         marker.addTo(itineraryOverlayLayer);
       }

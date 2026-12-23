@@ -511,8 +511,6 @@ const customActivityForm = reactive({
 });
 
 const isExportingPlanExcel = ref(false);
-const planCopySuccess = ref(false);
-const planJsonInputRef = ref(null);
 const planSectionRef = ref(null);
 const mapPanelRef = ref(null);
 
@@ -1573,96 +1571,6 @@ async function handleExportPlanExcel() {
   } finally {
     isExportingPlanExcel.value = false;
   }
-}
-
-async function copyPlanScheduleText() {
-  const lines = [];
-  lines.push(`【${planTripName.value || "實測行程規劃"}】`);
-  lines.push(
-    `總計：${planTripStats.value.dayCount} 天 · 步程 ${formatDurationMins(planTripStats.value.totalWalkingMins)} · ${planTripStats.value.totalDistanceKm} km · +${planTripStats.value.totalAscentM}m / -${planTripStats.value.totalDescentM}m`
-  );
-  lines.push("");
-
-  computedPlanDays.value.forEach((day) => {
-    const datePart = day.dateText ? ` (${day.dateText})` : "";
-    const ratioSummary = (day.ratios || []).map((r) => `${r.label}${r.value}×`).join(" / ");
-    lines.push(`■ ${day.dayLabel}${datePart} ${day.sectionLabel}（${ratioSummary}）`);
-    day.rows.forEach((row) => {
-      const timePart = row.estimatedTime || "--:--";
-      const minPart = row.effectiveMinutes > 0 ? ` (${row.effectiveMinutes}分)` : "";
-      const metricPart =
-        row.type === "segment"
-          ? ` [${Number(row.distanceKm || 0).toFixed(1)}km +${Math.round(row.ascentM || 0)}m/-${Math.round(row.descentM || 0)}m]`
-          : "";
-      const notePart = row.note ? ` - ${row.note}` : "";
-      lines.push(`  ${timePart} ${row.name}${minPart}${metricPart}${notePart}`);
-    });
-    lines.push(
-      `  小計：步程 ${formatDurationMins(day.summary.walkingMins)}` +
-        (day.summary.otherMins > 0 ? ` ＋ 其他 ${formatDurationMins(day.summary.otherMins)}` : "") +
-        ` · ${day.summary.distanceKm} km · +${day.summary.ascentM}m / -${day.summary.descentM}m`
-    );
-    lines.push("");
-  });
-
-  try {
-    await navigator.clipboard.writeText(lines.join("\n"));
-    planCopySuccess.value = true;
-    showToast("已複製行程時間表文字！");
-    setTimeout(() => {
-      planCopySuccess.value = false;
-    }, 2200);
-  } catch {
-    errorMessage.value = "瀏覽器不允許寫入剪貼簿";
-  }
-}
-
-function exportPlanJson() {
-  const payload = {
-    version: 1,
-    kind: "segment-plan",
-    tripName: planTripName.value,
-    startDate: planStartDate.value,
-    days: planDays.value
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: "application/json;charset=utf-8"
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  const safeName = (planTripName.value || "segment-plan")
-    .trim()
-    .replace(/[\\/:*?"<>|]/g, "_");
-  link.download = `${safeName}-plan.json`;
-  link.href = url;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
-function handleImportPlanJson(event) {
-  const file = event.target?.files?.[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const parsed = JSON.parse(String(reader.result));
-      if (!Array.isArray(parsed.days) || parsed.days.length === 0) {
-        throw new Error("檔案內缺少有效的行程天數資料");
-      }
-      planTripName.value = parsed.tripName || "實測行程規劃";
-      planStartDate.value = parsed.startDate || "";
-      currentCloudPlan.value = null;
-      planDays.value = normalizeImportedPlanDays(parsed.days);
-      syncPointAFromPlanTail(true);
-      backfillMissingElevations();
-      showToast(`已載入行程專案檔「${file.name}」，可直接點 B 繼續排程`);
-    } catch (err) {
-      errorMessage.value = err.message || "讀取 .json 失敗，請確認檔案格式";
-    } finally {
-      event.target.value = "";
-    }
-  };
-  reader.readAsText(file);
 }
 
 function savePlanDraftToStorage() {
@@ -4231,95 +4139,7 @@ onBeforeUnmount(() => {
 
       <div class="toolbar-divider"></div>
 
-      <!-- 6. 讀取本機 .json -->
-      <label class="toolbar-btn toolbar-import">
-        <svg
-          class="toolbar-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="17 8 12 3 7 8" />
-          <line x1="12" y1="3" x2="12" y2="15" />
-        </svg>
-        <span class="mobile-label">讀取</span>
-        <span class="toolbar-tooltip">讀取本機 .json</span>
-        <input
-          ref="planJsonInputRef"
-          type="file"
-          accept=".json,application/json"
-          hidden
-          @change="handleImportPlanJson"
-        />
-      </label>
-
-      <!-- 7. 下載本機 .json -->
-      <button
-        type="button"
-        class="toolbar-btn toolbar-save"
-        @click="exportPlanJson"
-      >
-        <svg
-          class="toolbar-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-          <polyline points="17 21 17 13 7 13 7 21" />
-          <polyline points="7 3 7 8 15 8" />
-        </svg>
-        <span class="mobile-label">下載</span>
-        <span class="toolbar-tooltip">下載本機 .json</span>
-      </button>
-
-      <div class="toolbar-divider"></div>
-
-      <!-- 8. 複製行程文字 -->
-      <button
-        type="button"
-        :class="['toolbar-btn', 'toolbar-copy', { copied: planCopySuccess }]"
-        @click="copyPlanScheduleText"
-      >
-        <svg
-          v-if="planCopySuccess"
-          class="toolbar-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <polyline points="20 6 9 17 4 12" />
-        </svg>
-        <svg
-          v-else
-          class="toolbar-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-        </svg>
-        <span class="mobile-label">{{ planCopySuccess ? "已複製" : "複製" }}</span>
-        <span class="toolbar-tooltip">
-          {{ planCopySuccess ? "已複製行程文字" : "複製行程文字" }}
-        </span>
-      </button>
-
-      <!-- 9. 匯出 Excel (.xlsx) -->
+      <!-- 5. 匯出 Excel (.xlsx) -->
       <button
         type="button"
         :class="['toolbar-btn', 'toolbar-excel', { disabled: isExportingPlanExcel }]"

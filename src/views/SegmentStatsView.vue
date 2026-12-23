@@ -3020,6 +3020,19 @@ onBeforeUnmount(() => {
           </div>
 
           <div
+            v-if="queryResult.stitched && queryResult.stitch_info"
+            class="stitch-ref-strip"
+          >
+            <span>
+              🔀 跨軌跡岔路自動銜接：前段
+              <strong>{{ queryResult.stitch_info.leg1_samples }} 條</strong>（約
+              {{ formatDurationMins(queryResult.stitch_info.leg1_mins) }}）＋ 後段
+              <strong>{{ queryResult.stitch_info.leg2_samples }} 條</strong>（約
+              {{ formatDurationMins(queryResult.stitch_info.leg2_mins) }}）
+            </span>
+          </div>
+
+          <div
             v-if="queryResult.summary.from_ele_m != null && queryResult.summary.to_ele_m != null"
             class="ele-ref-strip"
           >
@@ -6842,6 +6855,15 @@ onBeforeUnmount(() => {
 
 .toolbar-gpx:hover {
   background-color: #e0f2fe;
+}
+
+.stitch-ref-strip {
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0369a1;
+  font-size: 12.5px;
 }
 
 .ele-ref-strip {

@@ -755,6 +755,259 @@ def extract_segment_between_points(
     return best
 
 
+def find_cross_track_stitched_segment(
+    parsed_a: list,
+    parsed_b: list,
+    from_lat: float,
+    from_lon: float,
+    to_lat: float,
+    to_lon: float,
+    max_rad_m: float = 160.0,
+):
+    """
+    跨軌跡岔路自動銜接（2-hop）：
+    當 A 與 B 分別位於兩組不同 GPX（例如勝光線與 710 林道線於岔路交會）時，
+    自動尋找兩組軌跡的交會岔路 J，分別統計「A → J」與「J → B」實測數據再無縫銜接。
+    """
+    if not parsed_a or not parsed_b:
+        return None
+
+    direct_ab_m = haversine_meters(from_lat, from_lon, to_lat, to_lon)
+    max_walk_m = max(12000.0, direct_ab_m * 3.0)
+
+    def find_point_passes(packed: list, target_lat: float, target_lon: float, rad_m: float):
+        lat_margin = rad_m / 80000.0
+        lon_margin = rad_m / 70000.0
+        passes = []
+        active = None
+        for i, pt in enumerate(packed):
+            if not isinstance(pt, (list, tuple)) or len(pt) < 8:
+                continue
+            plat = float(pt[0])
+            plon = float(pt[1])
+            if abs(plat - target_lat) <= lat_margin and abs(plon - target_lon) <= lon_margin:
+                d = haversine_meters(plat, plon, target_lat, target_lon)
+                if d <= rad_m:
+                    if active is None:
+                        active = {"idx": i, "min_dist": d}
+                    elif d < active["min_dist"]:
+                        active["idx"] = i
+                        active["min_dist"] = d
+                    continue
+            if active is not None:
+                passes.append(active)
+                active = None
+        if active is not None:
+            passes.append(active)
+        return passes
+
+    def extract_tight_first_local(packed, lat1, lon1, lat2, lon2):
+        radii = []
+        for r in (25.0, 45.0, 80.0, max_rad_m):
+            if r <= max_rad_m and r not in radii:
+                radii.append(r)
+        for r in radii:
+            seg = extract_segment_between_points(packed, lat1, lon1, lat2, lon2, r)
+            if seg is not None:
+                return seg
+        return None
+
+    # 1. 篩出確實經過 A 的軌跡與確實經過 B 的軌跡
+    valid_a = []
+    for row, packed in parsed_a:
+        if not isinstance(packed, list) or len(packed) < 2:
+            continue
+        pa = find_point_passes(packed, from_lat, from_lon, max_rad_m)
+        if pa:
+            valid_a.append((row, packed, pa))
+
+    valid_b = []
+    for row, packed in parsed_b:
+        if not isinstance(packed, list) or len(packed) < 2:
+            continue
+        pb = find_point_passes(packed, to_lat, to_lon, max_rad_m)
+        if pb:
+            valid_b.append((row, packed, pb))
+
+    if not valid_a or not valid_b:
+        return None
+
+    # 2. 將 A 下游的連續軌跡點索引進 ~50m 空間網格
+    cell_lat = 0.00045
+    cell_lon = 0.00050
+    grid = {}
+    for _, packed, passes_a in valid_a:
+        n_pts = len(packed)
+        for pa in passes_a:
+            start_idx = pa["idx"]
+            cum_m = 0.0
+            limit_idx = min(n_pts, start_idx + 450)
+            for i in range(start_idx + 1, limit_idx):
+                p_prev = packed[i - 1]
+                p_curr = packed[i]
+                if len(p_prev) < 8 or len(p_curr) < 8:
+                    break
+                step_m = haversine_meters(
+                    float(p_prev[0]), float(p_prev[1]), float(p_curr[0]), float(p_curr[1])
+                )
+                if step_m > 400.0:
+                    break
+                cum_m += step_m
+                if cum_m > max_walk_m:
+                    break
+                plat = float(p_curr[0])
+                plon = float(p_curr[1])
+                if (
+                    haversine_meters(plat, plon, from_lat, from_lon) < 35.0
+                    or haversine_meters(plat, plon, to_lat, to_lon) < 35.0
+                ):
+                    continue
+                ck = (int(plat / cell_lat), int(plon / cell_lon))
+                if ck not in grid:
+                    grid[ck] = (plat, plon)
+
+    if not grid:
+        return None
+
+    # 3. 掃描 B 上游的連續軌跡點，找出與 A 下游交會（<= 60m）的岔路候選點，依 ~150m 聚類去重
+    cluster_lat = 0.00135
+    cluster_lon = 0.00150
+    junction_clusters = {}
+    for _, packed, passes_b in valid_b:
+        for pb in passes_b:
+            end_idx = pb["idx"]
+            cum_m = 0.0
+            limit_idx = max(0, end_idx - 450)
+            for i in range(end_idx - 1, limit_idx - 1, -1):
+                p_next = packed[i + 1]
+                p_curr = packed[i]
+                if len(p_next) < 8 or len(p_curr) < 8:
+                    break
+                step_m = haversine_meters(
+                    float(p_next[0]), float(p_next[1]), float(p_curr[0]), float(p_curr[1])
+                )
+                if step_m > 400.0:
+                    break
+                cum_m += step_m
+                if cum_m > max_walk_m:
+                    break
+                plat = float(p_curr[0])
+                plon = float(p_curr[1])
+                if (
+                    haversine_meters(plat, plon, from_lat, from_lon) < 35.0
+                    or haversine_meters(plat, plon, to_lat, to_lon) < 35.0
+                ):
+                    continue
+                cx = int(plat / cell_lat)
+                cy = int(plon / cell_lon)
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        hit = grid.get((cx + dx, cy + dy))
+                        if not hit:
+                            continue
+                        gap_m = haversine_meters(plat, plon, hit[0], hit[1])
+                        if gap_m <= 60.0:
+                            j_lat = (plat + hit[0]) * 0.5
+                            j_lon = (plon + hit[1]) * 0.5
+                            heuristic = (
+                                haversine_meters(from_lat, from_lon, j_lat, j_lon)
+                                + haversine_meters(j_lat, j_lon, to_lat, to_lon)
+                            )
+                            cl_key = (int(j_lat / cluster_lat), int(j_lon / cluster_lon))
+                            prev_best = junction_clusters.get(cl_key)
+                            if prev_best is None or heuristic < prev_best[0]:
+                                junction_clusters[cl_key] = (heuristic, j_lat, j_lon)
+
+    if not junction_clusters:
+        return None
+
+    # 4. 針對最有希望的前 4 個不同岔路，分別用完整實測演算法計算 A→J 與 J→B
+    candidates = sorted(junction_clusters.values(), key=lambda x: x[0])[:4]
+
+    def summarize_leg(segs: list):
+        mov_vals = sorted(s["moving_seconds"] / 60.0 for s in segs)
+        dist_vals = sorted(s["distance_m"] for s in segs)
+        asc_vals = sorted(float(s["ascent_m"]) for s in segs)
+        desc_vals = sorted(float(s["descent_m"]) for s in segs)
+        from_eles = sorted(float(s["from_ele_m"]) for s in segs if s.get("from_ele_m"))
+        to_eles = sorted(float(s["to_ele_m"]) for s in segs if s.get("to_ele_m"))
+        avg_pau = sum((s["paused_seconds"] / 60.0) for s in segs) / len(segs)
+        med_dist = calc_percentile(dist_vals, 0.5)
+        rep = min(segs, key=lambda s: abs(s["distance_m"] - med_dist))
+        return {
+            "count": len(segs),
+            "med_mov": calc_percentile(mov_vals, 0.5),
+            "p25_mov": calc_percentile(mov_vals, 0.25),
+            "p75_mov": calc_percentile(mov_vals, 0.75),
+            "min_mov": mov_vals[0],
+            "max_mov": mov_vals[-1],
+            "med_dist": med_dist,
+            "med_asc": calc_percentile(asc_vals, 0.5),
+            "med_desc": calc_percentile(desc_vals, 0.5),
+            "from_ele": calc_percentile(from_eles, 0.5) if from_eles else None,
+            "to_ele": calc_percentile(to_eles, 0.5) if to_eles else None,
+            "avg_pau": avg_pau,
+            "rep_coords": rep["slice_coords"],
+        }
+
+    best_stitched = None
+    for _, j_lat, j_lon in candidates:
+        leg1_segs = []
+        for _, packed, _ in valid_a:
+            s1 = extract_tight_first_local(packed, from_lat, from_lon, j_lat, j_lon)
+            if s1 is not None:
+                leg1_segs.append(s1)
+        if not leg1_segs:
+            continue
+
+        leg2_segs = []
+        for _, packed, _ in valid_b:
+            s2 = extract_tight_first_local(packed, j_lat, j_lon, to_lat, to_lon)
+            if s2 is not None:
+                leg2_segs.append(s2)
+        if not leg2_segs:
+            continue
+
+        sum1 = summarize_leg(leg1_segs)
+        sum2 = summarize_leg(leg2_segs)
+        total_dist_m = sum1["med_dist"] + sum2["med_dist"]
+        if total_dist_m > max(4000.0, direct_ab_m * 4.0):
+            continue
+
+        if best_stitched is None or total_dist_m < best_stitched["total_dist_m"]:
+            coords1 = sum1["rep_coords"] or []
+            coords2 = sum2["rep_coords"] or []
+            merged_coords = list(coords1) + (list(coords2)[1:] if len(coords2) > 1 else list(coords2))
+            best_stitched = {
+                "total_dist_m": total_dist_m,
+                "sample_count": min(sum1["count"], sum2["count"]),
+                "summary": {
+                    "median_moving_mins": clean_num(sum1["med_mov"] + sum2["med_mov"]),
+                    "p25_moving_mins": clean_num(sum1["p25_mov"] + sum2["p25_mov"]),
+                    "p75_moving_mins": clean_num(sum1["p75_mov"] + sum2["p75_mov"]),
+                    "min_moving_mins": clean_num(sum1["min_mov"] + sum2["min_mov"]),
+                    "max_moving_mins": clean_num(sum1["max_mov"] + sum2["max_mov"]),
+                    "median_distance_km": round(total_dist_m / 1000.0, 2),
+                    "median_ascent_m": int(round(sum1["med_asc"] + sum2["med_asc"])),
+                    "median_descent_m": int(round(sum1["med_desc"] + sum2["med_desc"])),
+                    "from_ele_m": int(round(sum1["from_ele"])) if sum1["from_ele"] is not None else None,
+                    "to_ele_m": int(round(sum2["to_ele"])) if sum2["to_ele"] is not None else None,
+                    "avg_paused_mins": clean_num(sum1["avg_pau"] + sum2["avg_pau"]),
+                },
+                "representative_coords": merged_coords,
+                "stitch_info": {
+                    "junction_lat": round(j_lat, 5),
+                    "junction_lon": round(j_lon, 5),
+                    "leg1_samples": sum1["count"],
+                    "leg2_samples": sum2["count"],
+                    "leg1_mins": clean_num(sum1["med_mov"]),
+                    "leg2_mins": clean_num(sum2["med_mov"]),
+                },
+            }
+
+    return best_stitched
+
+
 def compute_topo_stats(items: list):
     if not isinstance(items, list):
         return 0, 0, 0
@@ -5808,6 +6061,77 @@ class Default(WorkerEntrypoint):
                 reverse_count = max(reverse_count, wider_rev)
 
         if not matches:
+            # 跨軌跡岔路自動銜接（2-hop）：當 A、B 分屬不同路線 GPX 但於岔路交會時自動銜接
+            rows_a_res, rows_b_res = await asyncio.gather(
+                self.env.DB.prepare(
+                    """
+                    SELECT t.id, t.title, p.points_json
+                    FROM segment_tracks t
+                    JOIN segment_track_points p ON p.track_id = t.id
+                    WHERE t.min_lat <= ? AND t.max_lat >= ?
+                      AND t.min_lon <= ? AND t.max_lon >= ?
+                    ORDER BY t.created_at DESC
+                    LIMIT 80
+                    """
+                ).bind(
+                    from_lat + pad_deg,
+                    from_lat - pad_deg,
+                    from_lon + pad_deg,
+                    from_lon - pad_deg,
+                ).all(),
+                self.env.DB.prepare(
+                    """
+                    SELECT t.id, t.title, p.points_json
+                    FROM segment_tracks t
+                    JOIN segment_track_points p ON p.track_id = t.id
+                    WHERE t.min_lat <= ? AND t.max_lat >= ?
+                      AND t.min_lon <= ? AND t.max_lon >= ?
+                    ORDER BY t.created_at DESC
+                    LIMIT 80
+                    """
+                ).bind(
+                    to_lat + pad_deg,
+                    to_lat - pad_deg,
+                    to_lon + pad_deg,
+                    to_lon - pad_deg,
+                ).all(),
+            )
+            parsed_a = [
+                (r, safe_json_loads(r.get("points_json"), []))
+                for r in rows_to_list(rows_a_res)
+            ]
+            parsed_b = [
+                (r, safe_json_loads(r.get("points_json"), []))
+                for r in rows_to_list(rows_b_res)
+            ]
+
+            stitched = find_cross_track_stitched_segment(
+                parsed_a, parsed_b, from_lat, from_lon, to_lat, to_lon, max_auto_radius_m
+            )
+            if stitched is not None:
+                return json_response(
+                    {
+                        "ok": True,
+                        "found": True,
+                        "stitched": True,
+                        "stitch_info": stitched["stitch_info"],
+                        "sample_count": stitched["sample_count"],
+                        "candidate_count": len(rows),
+                        "reverse_count": reverse_count,
+                        "radius_m": int(round(max_auto_radius_m)),
+                        "summary": stitched["summary"],
+                        "representative_coords": stitched["representative_coords"],
+                        "matches": [],
+                    }
+                )
+
+            if reverse_count == 0:
+                rev_stitched = find_cross_track_stitched_segment(
+                    parsed_b, parsed_a, to_lat, to_lon, from_lat, from_lon, max_auto_radius_m
+                )
+                if rev_stitched is not None:
+                    reverse_count = max(1, rev_stitched["sample_count"])
+
             return json_response(
                 {
                     "ok": True,

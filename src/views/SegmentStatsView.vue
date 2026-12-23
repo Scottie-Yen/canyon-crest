@@ -3138,6 +3138,7 @@ onBeforeUnmount(() => {
                     × {{ draftRawBasisMins }} 分 ＝ <strong>{{ draftSelectedBaseMins }} 分</strong>
                   </span>
                 </div>
+                <span class="atp-factor-hint">若參考 GPX 時間不夠精準，可以自行調整倍率。</span>
               </label>
             </div>
 
@@ -4989,6 +4990,13 @@ onBeforeUnmount(() => {
   font-weight: 600;
   color: #9a3412;
   white-space: nowrap;
+}
+
+.atp-factor-hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #64748b;
+  line-height: 1.4;
 }
 
 .atp-input {

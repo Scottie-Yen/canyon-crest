@@ -104,6 +104,8 @@ const filterStatus = ref("all");
 
 const logs = ref([]);
 const logsLoading = ref(false);
+const logsLastSeenAt = ref("");
+const logsMarkingRead = ref(false);
 const logsSearch = ref("");
 const nicknameOnly = ref(false);
 
@@ -289,6 +291,12 @@ async function handlePermissionSelectChange(u, event) {
 const nicknameLogCount = computed(
   () => logs.value.filter((l) => l.nickname_changed).length
 );
+const unreadLogsCount = computed(
+  () => logs.value.filter((l) => l.is_unread).length
+);
+const unreadNicknameLogCount = computed(
+  () => logs.value.filter((l) => l.is_unread && l.nickname_changed).length
+);
 
 const filteredLogs = computed(() => {
   const kw = logsSearch.value.trim().toLowerCase();
@@ -390,10 +398,33 @@ async function loadLogs() {
       throw new Error(data.error || "無法讀取異動紀錄");
     }
     logs.value = data.logs || [];
+    logsLastSeenAt.value = data.last_seen_at || "";
   } catch (err) {
     errorMsg.value = err.message;
   } finally {
     logsLoading.value = false;
+  }
+}
+
+async function markLogsAsRead() {
+  if (logsMarkingRead.value || unreadLogsCount.value === 0) return;
+  logsMarkingRead.value = true;
+  errorMsg.value = "";
+  try {
+    const res = await fetch("/api/admin/profile-logs/mark-read", {
+      method: "POST",
+      credentials: "same-origin"
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "標記已讀失敗");
+    }
+    logsLastSeenAt.value = data.last_seen_at || "";
+    logs.value = logs.value.map((item) => ({ ...item, is_unread: false }));
+  } catch (err) {
+    errorMsg.value = err.message || "標記已讀失敗";
+  } finally {
+    logsMarkingRead.value = false;
   }
 }
 
@@ -711,9 +742,12 @@ onBeforeUnmount(() => {
         :class="['tab-btn', { active: activeTab === 'logs' }]"
         @click="activeTab = 'logs'"
       >
-        資料異動紀錄（{{ logs.length }}）
-        <span v-if="nicknameLogCount > 0" class="badge-nick">
-          改名 {{ nicknameLogCount }}
+        資料異動紀錄
+        <span v-if="unreadLogsCount > 0" class="badge-pending">
+          {{ unreadLogsCount }}
+        </span>
+        <span v-if="unreadNicknameLogCount > 0" class="badge-nick">
+          改名 {{ unreadNicknameLogCount }}
         </span>
       </button>
     </div>
@@ -1098,6 +1132,20 @@ onBeforeUnmount(() => {
           <input v-model="nicknameOnly" type="checkbox" />
           <span>只看暱稱變更（{{ nicknameLogCount }}）</span>
         </label>
+        <button
+          type="button"
+          class="btn btn-mark-read"
+          :disabled="logsMarkingRead || unreadLogsCount === 0"
+          @click="markLogsAsRead"
+        >
+          {{
+            logsMarkingRead
+              ? "處理中..."
+              : unreadLogsCount > 0
+                ? `✓ 全部標為已讀（${unreadLogsCount}）`
+                : "✓ 已全部已讀"
+          }}
+        </button>
       </div>
 
       <div class="table-card">
@@ -1115,8 +1163,17 @@ onBeforeUnmount(() => {
               <tr v-if="!logsLoading && filteredLogs.length === 0">
                 <td colspan="4" class="empty-cell">目前尚無符合條件的異動紀錄</td>
               </tr>
-              <tr v-for="log in filteredLogs" :key="log.id">
-                <td class="time-col">{{ log.created_at }}</td>
+              <tr
+                v-for="log in filteredLogs"
+                :key="log.id"
+                :class="{ 'row-unread': log.is_unread }"
+              >
+                <td class="time-col">
+                  <div class="time-with-badge">
+                    <span v-if="log.is_unread" class="badge-unread-new">新</span>
+                    <span>{{ log.created_at }}</span>
+                  </div>
+                </td>
                 <td>
                   <div class="user-identity">
                     <img
@@ -2001,6 +2058,48 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   color: #64748b;
   font-size: 0.8rem;
+}
+
+.time-with-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.badge-unread-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: #0284c7;
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.row-unread td {
+  background-color: #f0f9ff;
+}
+
+.btn-mark-read {
+  background-color: #0284c7;
+  color: #ffffff;
+  border: 1px solid #0284c7;
+  white-space: nowrap;
+}
+
+.btn-mark-read:hover:not(:disabled) {
+  background-color: #0369a1;
+  border-color: #0369a1;
+}
+
+.btn-mark-read:disabled {
+  background-color: #f1f5f9;
+  color: #94a3b8;
+  border-color: #e2e8f0;
+  cursor: not-allowed;
 }
 
 .action-group {

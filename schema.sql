@@ -318,3 +318,25 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   reset_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rate_limits_reset_at ON rate_limits(reset_at);
+
+CREATE TABLE IF NOT EXISTS weather_snapshots (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  stage_tag TEXT NOT NULL DEFAULT '',
+  location_label TEXT NOT NULL DEFAULT '',
+  lat REAL,
+  lon REAL,
+  elevation_m REAL,
+  note TEXT NOT NULL DEFAULT '',
+  point_data_json TEXT NOT NULL DEFAULT '{}',
+  catchment_json TEXT NOT NULL DEFAULT '{}',
+  models_data_json TEXT NOT NULL DEFAULT '{}',
+  chart_items_json TEXT NOT NULL DEFAULT '[]',
+  image_keys_json TEXT NOT NULL DEFAULT '[]',
+  chart_count INTEGER NOT NULL DEFAULT 0,
+  captured_at TEXT DEFAULT (datetime('now', '+8 hours')),
+  updated_at TEXT DEFAULT (datetime('now', '+8 hours')),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_weather_snapshots_user_time ON weather_snapshots(user_id, captured_at DESC);

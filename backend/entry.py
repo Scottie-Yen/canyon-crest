@@ -44,6 +44,16 @@ OPEN_METEO_MODELS = {
 }
 COMPARE_MODEL_KEYS = ("ecmwf_ifs025", "gfs_seamless", "jma_seamless", "icon_seamless")
 MAX_FEEDBACK_IMAGES = 5
+MAX_WEATHER_SNAPSHOT_CHARTS = 30
+MEMBER_WEATHER_SNAPSHOT_LIMIT = 10
+MAX_WEATHER_SNAPSHOT_JSON_BYTES = 2 * 1024 * 1024
+ALLOWED_CWA_IMAGE_HOSTS = {
+    "www.cwa.gov.tw",
+    "opendata.cwa.gov.tw",
+    "cwaopendata.s3.ap-northeast-1.amazonaws.com",
+    "cwaopendata.s3-ap-northeast-1.amazonaws.com",
+    "cwaopendata.s3.amazonaws.com",
+}
 ALLOWED_IMAGE_TYPES = {
     "image/webp": "webp",
     "image/jpeg": "jpg",
@@ -3437,14 +3447,33 @@ class Default(WorkerEntrypoint):
             )
         return json_response({"ok": True, "users": users})
 
+    async def _get_admin_profile_logs_last_seen(self, admin_user_id: str) -> str:
+        await self._ensure_app_settings_table()
+        setting_key = f"admin_profile_logs_seen:{admin_user_id}"
+        row = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT value_json FROM app_settings WHERE key = ? LIMIT 1"
+            )
+            .bind(setting_key)
+            .first()
+        )
+        if not row:
+            return ""
+        parsed = safe_json_loads(row.get("value_json"), {})
+        if isinstance(parsed, dict):
+            return str(parsed.get("last_seen_at") or "").strip()
+        return ""
+
     async def handle_admin_profile_logs(self, request):
-        _, err = await self.require_admin(request)
+        admin_user, err = await self.require_admin(request)
         if err:
             return err
 
         qs = parse_qs(urlparse(request.url).query)
         target_user_id = (qs.get("user_id") or [""])[0].strip()
         nickname_only = (qs.get("nickname_only") or [""])[0].strip().lower() in ("1", "true")
+
+        last_seen_at = await self._get_admin_profile_logs_last_seen(admin_user["id"])
 
         where_parts = []
         params = []
@@ -3474,9 +3503,14 @@ class Default(WorkerEntrypoint):
         rows = rows_to_list(result)
 
         logs = []
+        unread_count = 0
         for r in rows:
             old_dn = str(r.get("old_display_name") or "")
             new_dn = str(r.get("new_display_name") or "")
+            created_at = str(r.get("created_at") or "")
+            is_unread = bool(created_at and (not last_seen_at or created_at > last_seen_at))
+            if is_unread:
+                unread_count += 1
             logs.append(
                 {
                     "id": r["id"],
@@ -3488,10 +3522,61 @@ class Default(WorkerEntrypoint):
                     "new_display_name": new_dn,
                     "nickname_changed": bool(old_dn and old_dn != new_dn),
                     "changes": safe_json_loads(r.get("changes_json"), []),
-                    "created_at": r.get("created_at") or "",
+                    "created_at": created_at,
+                    "is_unread": is_unread,
                 }
             )
-        return json_response({"ok": True, "logs": logs})
+        return json_response(
+            {
+                "ok": True,
+                "logs": logs,
+                "last_seen_at": last_seen_at,
+                "unread_count": unread_count,
+            }
+        )
+
+    async def handle_admin_profile_logs_mark_read(self, request):
+        admin_user, err = await self.require_admin(request)
+        if err:
+            return err
+
+        await self._ensure_app_settings_table()
+        latest_row = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT MAX(created_at) AS max_created_at FROM user_profile_logs"
+            ).first()
+        )
+        max_log_at = str((latest_row or {}).get("max_created_at") or "").strip()
+        now_tw = datetime.now(TW_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        seen_at = max(max_log_at, now_tw) if max_log_at else now_tw
+
+        setting_key = f"admin_profile_logs_seen:{admin_user['id']}"
+        await (
+            self.env.DB.prepare(
+                """
+                INSERT INTO app_settings (key, value_json, updated_by, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at
+                """
+            )
+            .bind(
+                setting_key,
+                json.dumps({"last_seen_at": seen_at}, ensure_ascii=False),
+                admin_user["id"],
+                now_tw,
+            )
+            .run()
+        )
+        return json_response(
+            {
+                "ok": True,
+                "last_seen_at": seen_at,
+                "unread_count": 0,
+            }
+        )
 
     async def handle_admin_update_status(self, request):
         _, err = await self.require_admin(request)
@@ -7786,6 +7871,476 @@ class Default(WorkerEntrypoint):
         ).bind(note_id).run()
         return json_response({"ok": True, "message": "已永久刪除此篇技術筆記"})
 
+    # ===== 個人天氣快照與事後復盤 API（僅限本人存取） =====
+    async def _ensure_weather_snapshots_table(self):
+        if getattr(self, "_weather_snapshots_ready", False):
+            return
+        await self.env.DB.prepare(
+            """
+            CREATE TABLE IF NOT EXISTS weather_snapshots (
+              id TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL,
+              title TEXT NOT NULL,
+              stage_tag TEXT NOT NULL DEFAULT '',
+              location_label TEXT NOT NULL DEFAULT '',
+              lat REAL,
+              lon REAL,
+              elevation_m REAL,
+              note TEXT NOT NULL DEFAULT '',
+              point_data_json TEXT NOT NULL DEFAULT '{}',
+              catchment_json TEXT NOT NULL DEFAULT '{}',
+              models_data_json TEXT NOT NULL DEFAULT '{}',
+              chart_items_json TEXT NOT NULL DEFAULT '[]',
+              image_keys_json TEXT NOT NULL DEFAULT '[]',
+              chart_count INTEGER NOT NULL DEFAULT 0,
+              captured_at TEXT DEFAULT (datetime('now', '+8 hours')),
+              updated_at TEXT DEFAULT (datetime('now', '+8 hours')),
+              FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        ).run()
+        await self.env.DB.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_weather_snapshots_user_time ON weather_snapshots(user_id, captured_at DESC)"
+        ).run()
+        self._weather_snapshots_ready = True
+
+    def _serialize_weather_snapshot_summary(self, row: dict) -> dict:
+        charts = safe_json_loads(row.get("chart_items_json"), [])
+        if not isinstance(charts, list):
+            charts = []
+        return {
+            "id": row["id"],
+            "title": row.get("title") or "未命名天氣快照",
+            "stage_tag": row.get("stage_tag") or "",
+            "location_label": row.get("location_label") or "",
+            "lat": row.get("lat"),
+            "lon": row.get("lon"),
+            "elevation_m": row.get("elevation_m"),
+            "note": row.get("note") or "",
+            "chart_count": int(row.get("chart_count") or len(charts)),
+            "chart_titles": [
+                str(c.get("title") or "")
+                for c in charts[:8]
+                if isinstance(c, dict) and c.get("title")
+            ],
+            "captured_at": row.get("captured_at") or "",
+            "updated_at": row.get("updated_at") or "",
+        }
+
+    async def handle_weather_proxy_image(self, request):
+        """僅限白名單中央氣象署網域的同源取圖代理，讓前端 Canvas 壓縮成輕量 WebP 後存入 R2。"""
+        user, err = await self.require_member(request)
+        if err:
+            return err
+
+        ip = get_client_ip(request) or "unknown"
+        allowed, retry_sec = await self._consume_rate_limit(
+            f"weather_proxy_img:{ip}", 150, 60
+        )
+        if not allowed:
+            return json_response(
+                {"ok": False, "error": f"取圖過於頻繁，請於 {retry_sec} 秒後再試"},
+                429,
+                extra_headers={"Retry-After": str(retry_sec)},
+            )
+
+        qs = parse_qs(urlparse(request.url).query)
+        target_url = (qs.get("url") or [""])[0].strip()
+        if not target_url or len(target_url) > 1000:
+            return json_response({"ok": False, "error": "缺少有效的圖片網址"}, 400)
+
+        try:
+            u = urlparse(target_url)
+        except Exception:
+            return json_response({"ok": False, "error": "圖片網址格式錯誤"}, 400)
+
+        host = (u.hostname or "").lower()
+        if (
+            u.scheme != "https"
+            or host not in ALLOWED_CWA_IMAGE_HOSTS
+            or u.username
+            or u.password
+            or (u.port not in (None, 443))
+        ):
+            return json_response({"ok": False, "error": "僅允許讀取中央氣象署官方圖資"}, 403)
+
+        try:
+            resp = await js_fetch(
+                target_url,
+                to_js_obj(
+                    {
+                        "method": "GET",
+                        "headers": {"User-Agent": "CanyonCrest/1.0"},
+                    }
+                ),
+            )
+        except Exception:
+            return json_response({"ok": False, "error": "無法連線至中央氣象署圖片伺服器"}, 502)
+
+        if not getattr(resp, "ok", False):
+            return json_response(
+                {"ok": False, "error": f"氣象署圖片暫時無法讀取（HTTP {getattr(resp, 'status', 502)}）"},
+                502,
+            )
+
+        try:
+            buf = await resp.arrayBuffer()
+        except Exception:
+            return json_response({"ok": False, "error": "讀取氣象署圖片內容失敗"}, 502)
+
+        byte_len = int(getattr(buf, "byteLength", 0) or 0)
+        if byte_len <= 0 or byte_len > 12 * 1024 * 1024:
+            return json_response({"ok": False, "error": "遠端圖片大小異常"}, 502)
+
+        header_slice = buf.slice(0, min(16, byte_len))
+        header_bytes = bytes(Uint8Array.new(header_slice).to_py())
+        detected_ct = detect_image_magic_type(header_bytes)
+        if not detected_ct and header_bytes.startswith((b"GIF87a", b"GIF89a")):
+            detected_ct = "image/gif"
+        if not detected_ct:
+            return json_response({"ok": False, "error": "遠端回傳非有效圖片檔案"}, 502)
+
+        return JsResponse.new(
+            buf,
+            to_js_obj(
+                {
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": detected_ct,
+                        "Cache-Control": "private, max-age=300",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                }
+            ),
+        )
+
+    async def handle_weather_snapshot_upload_image(self, request):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+
+        bucket = self.get_media_bucket()
+        if bucket is None:
+            return json_response(
+                {"ok": False, "error": "尚未在 wrangler.jsonc 設定 MEDIA (R2) 儲存空間"}, 500
+            )
+
+        buf, content_type, ext, img_err = await self._read_and_validate_image_upload(
+            request,
+            2 * 1024 * 1024,
+            "單張壓縮氣象圖不可為空且須小於 2 MB",
+        )
+        if img_err:
+            return img_err
+
+        key = f"weather/snapshots/{user['id']}/{secrets.token_hex(16)}.{ext}"
+        await bucket.put(
+            key,
+            buf,
+            to_js_obj({"httpMetadata": {"contentType": content_type}}),
+        )
+        return json_response(
+            {"ok": True, "key": key, "url": f"/api/weather/snapshots/media/{key}"},
+            status=201,
+        )
+
+    async def handle_weather_snapshot_get_media(self, request, media_key: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+
+        own_prefix = f"weather/snapshots/{user['id']}/"
+        if not media_key.startswith(own_prefix) or ".." in media_key:
+            return json_response({"ok": False, "error": "無權限檢視此氣象快照圖片"}, 403)
+
+        bucket = self.get_media_bucket()
+        if bucket is None:
+            return json_response({"ok": False, "error": "未設定 R2 儲存空間"}, 500)
+
+        obj = await bucket.get(media_key)
+        if is_nullish(obj):
+            return json_response({"ok": False, "error": "找不到快照圖片"}, 404)
+
+        content_type = "image/webp"
+        http_meta = getattr(obj, "httpMetadata", None)
+        if not is_nullish(http_meta):
+            meta_ct = getattr(http_meta, "contentType", None)
+            if not is_nullish(meta_ct) and str(meta_ct):
+                content_type = str(meta_ct)
+
+        return JsResponse.new(
+            obj.body,
+            to_js_obj(
+                {
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": content_type,
+                        "Cache-Control": "private, max-age=31536000, immutable",
+                        "X-Content-Type-Options": "nosniff",
+                        "Content-Security-Policy": "default-src 'none'; sandbox",
+                    },
+                }
+            ),
+        )
+
+    async def handle_weather_snapshots_list(self, request):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_weather_snapshots_table()
+
+        res = await self.env.DB.prepare(
+            """
+            SELECT id, title, stage_tag, location_label, lat, lon, elevation_m,
+                   note, chart_items_json, chart_count, captured_at, updated_at
+            FROM weather_snapshots
+            WHERE user_id = ?
+            ORDER BY captured_at DESC, updated_at DESC
+            LIMIT 200
+            """
+        ).bind(user["id"]).all()
+        rows = rows_to_list(res)
+        snapshots = [self._serialize_weather_snapshot_summary(r) for r in rows]
+        limit = None if user.get("role") == "admin" else MEMBER_WEATHER_SNAPSHOT_LIMIT
+        return json_response(
+            {
+                "ok": True,
+                "snapshots": snapshots,
+                "quota": {"used": len(snapshots), "limit": limit},
+            }
+        )
+
+    async def handle_weather_snapshot_get(self, request, snap_id: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_weather_snapshots_table()
+
+        row = row_to_dict(
+            await self.env.DB.prepare(
+                """
+                SELECT id, user_id, title, stage_tag, location_label, lat, lon, elevation_m,
+                       note, point_data_json, catchment_json, models_data_json,
+                       chart_items_json, chart_count, captured_at, updated_at
+                FROM weather_snapshots
+                WHERE id = ? AND user_id = ?
+                LIMIT 1
+                """
+            ).bind(snap_id, user["id"]).first()
+        )
+        if row is None:
+            return json_response({"ok": False, "error": "找不到這筆天氣快照"}, 404)
+
+        item = self._serialize_weather_snapshot_summary(row)
+        item["point_data"] = safe_json_loads(row.get("point_data_json"), None)
+        item["catchment_data"] = safe_json_loads(row.get("catchment_json"), None)
+        item["models_data"] = safe_json_loads(row.get("models_data_json"), None)
+        item["charts"] = safe_json_loads(row.get("chart_items_json"), [])
+        return json_response({"ok": True, "snapshot": item})
+
+    async def handle_weather_snapshot_create(self, request):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_weather_snapshots_table()
+
+        # 一般會員最多 10 筆，管理員無上限
+        if user.get("role") != "admin":
+            cnt_row = row_to_dict(
+                await self.env.DB.prepare(
+                    "SELECT COUNT(*) AS cnt FROM weather_snapshots WHERE user_id = ?"
+                ).bind(user["id"]).first()
+            )
+            used = int((cnt_row or {}).get("cnt") or 0)
+            if used >= MEMBER_WEATHER_SNAPSHOT_LIMIT:
+                return json_response(
+                    {
+                        "ok": False,
+                        "error": f"一般會員最多可保存 {MEMBER_WEATHER_SNAPSHOT_LIMIT} 筆天氣快照，請先刪除舊快照後再儲存。",
+                    },
+                    400,
+                )
+
+        body = await read_json_body(request)
+        if body is None:
+            return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
+
+        title = str(body.get("title", "")).strip()
+        stage_tag = str(body.get("stage_tag", "")).strip()[:30]
+        location_label = str(body.get("location_label", "")).strip()[:100]
+        note = str(body.get("note", "")).strip()[:2000]
+        lat = parse_finite_float(body.get("lat"))
+        lon = parse_finite_float(body.get("lon"))
+        elevation_m = parse_finite_float(body.get("elevation_m"))
+
+        if not (1 <= len(title) <= 100):
+            return json_response({"ok": False, "error": "快照名稱需為 1～100 字"}, 400)
+
+        point_data = body.get("point_data")
+        catchment_data = body.get("catchment_data")
+        models_data = body.get("models_data")
+        raw_charts = body.get("charts") or []
+        if not isinstance(raw_charts, list):
+            return json_response({"ok": False, "error": "氣象圖清單格式錯誤"}, 400)
+        if len(raw_charts) > MAX_WEATHER_SNAPSHOT_CHARTS:
+            return json_response(
+                {"ok": False, "error": f"單筆快照最多可附帶 {MAX_WEATHER_SNAPSHOT_CHARTS} 張氣象圖"},
+                400,
+            )
+
+        own_prefix = f"weather/snapshots/{user['id']}/"
+        cleaned_charts = []
+        image_keys = []
+        for ch in raw_charts:
+            if not isinstance(ch, dict):
+                continue
+            r2_key = str(ch.get("r2_key") or "").strip()
+            if not r2_key.startswith(own_prefix) or ".." in r2_key:
+                return json_response({"ok": False, "error": "包含無效的快照圖片路徑"}, 400)
+            if r2_key not in image_keys:
+                image_keys.append(r2_key)
+            cleaned_charts.append(
+                {
+                    "key": str(ch.get("key") or "")[:40],
+                    "title": str(ch.get("title") or "氣象圖")[:80],
+                    "category": str(ch.get("category") or "")[:40],
+                    "issued_at": str(ch.get("issued_at") or "")[:40],
+                    "r2_key": r2_key,
+                    "url": f"/api/weather/snapshots/media/{r2_key}",
+                }
+            )
+
+        point_json = json.dumps(point_data if isinstance(point_data, dict) else {}, ensure_ascii=False)
+        catchment_json = json.dumps(catchment_data if isinstance(catchment_data, dict) else {}, ensure_ascii=False)
+        models_json = json.dumps(models_data if isinstance(models_data, dict) else {}, ensure_ascii=False)
+        charts_json = json.dumps(cleaned_charts, ensure_ascii=False)
+        keys_json = json.dumps(image_keys, ensure_ascii=False)
+
+        total_bytes = len(point_json.encode("utf-8")) + len(catchment_json.encode("utf-8")) + len(models_json.encode("utf-8"))
+        if total_bytes > MAX_WEATHER_SNAPSHOT_JSON_BYTES:
+            return json_response({"ok": False, "error": "快照資料量超過上限（2 MB）"}, 400)
+
+        snap_id = secrets.token_hex(16)
+        await self.env.DB.prepare(
+            """
+            INSERT INTO weather_snapshots (
+              id, user_id, title, stage_tag, location_label, lat, lon, elevation_m,
+              note, point_data_json, catchment_json, models_data_json,
+              chart_items_json, image_keys_json, chart_count
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        ).bind(
+            snap_id,
+            user["id"],
+            title,
+            stage_tag,
+            location_label,
+            lat,
+            lon,
+            elevation_m,
+            note,
+            point_json,
+            catchment_json,
+            models_json,
+            charts_json,
+            keys_json,
+            len(cleaned_charts),
+        ).run()
+
+        saved = row_to_dict(
+            await self.env.DB.prepare(
+                """
+                SELECT id, title, stage_tag, location_label, lat, lon, elevation_m,
+                       note, chart_items_json, chart_count, captured_at, updated_at
+                FROM weather_snapshots
+                WHERE id = ?
+                LIMIT 1
+                """
+            ).bind(snap_id).first()
+        )
+        return json_response(
+            {"ok": True, "snapshot": self._serialize_weather_snapshot_summary(saved)},
+            status=201,
+        )
+
+    async def handle_weather_snapshot_update(self, request, snap_id: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_weather_snapshots_table()
+
+        existing = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT id, title, stage_tag, note FROM weather_snapshots WHERE id = ? AND user_id = ? LIMIT 1"
+            ).bind(snap_id, user["id"]).first()
+        )
+        if existing is None:
+            return json_response({"ok": False, "error": "找不到這筆天氣快照"}, 404)
+
+        body = await read_json_body(request)
+        if body is None:
+            return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
+
+        title = str(body.get("title", existing.get("title") or "")).strip()
+        stage_tag = str(body.get("stage_tag", existing.get("stage_tag") or "")).strip()[:30]
+        note = str(body.get("note", existing.get("note") or "")).strip()[:2000]
+        if not (1 <= len(title) <= 100):
+            return json_response({"ok": False, "error": "快照名稱需為 1～100 字"}, 400)
+
+        await self.env.DB.prepare(
+            """
+            UPDATE weather_snapshots
+            SET title = ?, stage_tag = ?, note = ?, updated_at = datetime('now', '+8 hours')
+            WHERE id = ? AND user_id = ?
+            """
+        ).bind(title, stage_tag, note, snap_id, user["id"]).run()
+
+        saved = row_to_dict(
+            await self.env.DB.prepare(
+                """
+                SELECT id, title, stage_tag, location_label, lat, lon, elevation_m,
+                       note, chart_items_json, chart_count, captured_at, updated_at
+                FROM weather_snapshots
+                WHERE id = ?
+                LIMIT 1
+                """
+            ).bind(snap_id).first()
+        )
+        return json_response(
+            {"ok": True, "snapshot": self._serialize_weather_snapshot_summary(saved)}
+        )
+
+    async def handle_weather_snapshot_delete(self, request, snap_id: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+        await self._ensure_weather_snapshots_table()
+
+        existing = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT id, image_keys_json FROM weather_snapshots WHERE id = ? AND user_id = ? LIMIT 1"
+            ).bind(snap_id, user["id"]).first()
+        )
+        if existing is None:
+            return json_response({"ok": False, "error": "找不到這筆天氣快照"}, 404)
+
+        image_keys = safe_json_loads(existing.get("image_keys_json"), [])
+        bucket = self.get_media_bucket()
+        own_prefix = f"weather/snapshots/{user['id']}/"
+        if bucket is not None and isinstance(image_keys, list):
+            for key in image_keys:
+                if isinstance(key, str) and key.startswith(own_prefix) and ".." not in key:
+                    try:
+                        await bucket.delete(key)
+                    except Exception:
+                        pass
+
+        await self.env.DB.prepare(
+            "DELETE FROM weather_snapshots WHERE id = ? AND user_id = ?"
+        ).bind(snap_id, user["id"]).run()
+        return json_response({"ok": True, "message": "已永久刪除此筆天氣快照"})
+
     async def fetch(self, request):
         parsed = urlparse(request.url)
         path = parsed.path
@@ -7834,6 +8389,27 @@ class Default(WorkerEntrypoint):
             hist_id = path[len("/api/weather/history/"):].strip("/")
             if hist_id and "/" not in hist_id and method == "DELETE":
                 return await self.handle_weather_history_delete(request, hist_id)
+        if path == "/api/weather/proxy-image" and method == "GET":
+            return await self.handle_weather_proxy_image(request)
+        if path == "/api/weather/snapshots/upload-image" and method == "POST":
+            return await self.handle_weather_snapshot_upload_image(request)
+        if path.startswith("/api/weather/snapshots/media/") and method == "GET":
+            return await self.handle_weather_snapshot_get_media(
+                request, path[len("/api/weather/snapshots/media/"):]
+            )
+        if path == "/api/weather/snapshots" and method == "GET":
+            return await self.handle_weather_snapshots_list(request)
+        if path == "/api/weather/snapshots" and method == "POST":
+            return await self.handle_weather_snapshot_create(request)
+        if path.startswith("/api/weather/snapshots/"):
+            snap_id = path[len("/api/weather/snapshots/"):].strip("/")
+            if snap_id and "/" not in snap_id:
+                if method == "GET":
+                    return await self.handle_weather_snapshot_get(request, snap_id)
+                if method == "PUT":
+                    return await self.handle_weather_snapshot_update(request, snap_id)
+                if method == "DELETE":
+                    return await self.handle_weather_snapshot_delete(request, snap_id)
 
         # 個人資訊與大頭照
         if path == "/api/profile" and method == "GET":
@@ -7860,6 +8436,8 @@ class Default(WorkerEntrypoint):
             return await self.handle_admin_reset_password(request)
         if path == "/api/admin/profile-logs" and method == "GET":
             return await self.handle_admin_profile_logs(request)
+        if path == "/api/admin/profile-logs/mark-read" and method == "POST":
+            return await self.handle_admin_profile_logs_mark_read(request)
         if path == "/api/admin/feedback" and method == "GET":
             return await self.handle_admin_list_feedback(request)
         if path.startswith("/api/admin/feedback/"):

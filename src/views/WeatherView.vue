@@ -115,14 +115,97 @@ const categoryCache = ref({});
 const categoryLoading = ref(false);
 const categoryError = ref("");
 const activeItemKey = ref("");
-const pressureViewMode = ref("hero"); // "hero" | "grid"
+const pressureViewMode = ref("grid"); // "grid" | "hero"
 const imgErrorMap = ref({});
 const lightboxUrl = ref("");
 const lightboxTitle = ref("");
 
-const currentCategoryItems = computed(
-  () => categoryCache.value[activeCategory.value] || []
+const isSnapshotMode = computed(() => Boolean(activeSnapshot.value));
+
+const snapshotChartsList = computed(() =>
+  Array.isArray(activeSnapshot.value?.charts) ? activeSnapshot.value.charts : []
 );
+
+const snapshotHasCharts = computed(() => snapshotChartsList.value.length > 0);
+
+const snapshotHasPoint = computed(() => {
+  const s = activeSnapshot.value;
+  return Boolean(
+    s &&
+      s.point_data &&
+      typeof s.point_data === "object" &&
+      Object.keys(s.point_data).length > 0 &&
+      s.lat !== null &&
+      s.lat !== undefined &&
+      s.lon !== null &&
+      s.lon !== undefined
+  );
+});
+
+const snapshotChartsByCat = computed(() => {
+  const grouped = {};
+  for (const ch of snapshotChartsList.value) {
+    const cat = ch.category || SNAPSHOT_CHART_OPTIONS.find((o) => o.id === ch.key)?.cat || "";
+    if (!cat) continue;
+    if (!grouped[cat]) grouped[cat] = [];
+    const opt = SNAPSHOT_CHART_OPTIONS.find((o) => o.id === ch.key);
+    const titleStr = ch.title || opt?.label || "氣象圖";
+    const shortStr =
+      cat === "pressure" && ch.key !== "F-C0035-001" && titleStr.includes("·")
+        ? titleStr.split("·")[1]?.trim() || opt?.label || titleStr
+        : opt?.label || titleStr;
+    grouped[cat].push({
+      key: ch.key,
+      dataset_id: ch.key,
+      title: titleStr,
+      short_title: shortStr,
+      url: ch.url || "",
+      issued_at: ch.issued_at || "",
+      category: cat,
+      available: true
+    });
+  }
+  return grouped;
+});
+
+function isCategoryAvailableInSnapshot(catId) {
+  if (!isSnapshotMode.value) return true;
+  if (catId === "moisture") return false;
+  return (snapshotChartsByCat.value[catId]?.length || 0) > 0;
+}
+
+const currentCategoryItems = computed(() => {
+  if (isSnapshotMode.value) {
+    return snapshotChartsByCat.value[activeCategory.value] || [];
+  }
+  return categoryCache.value[activeCategory.value] || [];
+});
+
+// 快照模式下保留完整子項目按鈕，未封存的項目以 disabled 灰階顯示
+const displaySubPillItems = computed(() => {
+  if (!isSnapshotMode.value) {
+    return currentCategoryItems.value.map((it) => ({ ...it, available: true }));
+  }
+  const catId = activeCategory.value;
+  const savedList = snapshotChartsByCat.value[catId] || [];
+  const savedByKey = new Map(savedList.map((it) => [it.key, it]));
+  const allOpts = SNAPSHOT_CHART_OPTIONS.filter((o) => o.cat === catId);
+  if (!allOpts.length) return savedList;
+  return allOpts.map((opt) => {
+    const saved = savedByKey.get(opt.id);
+    if (saved) return saved;
+    return {
+      key: opt.id,
+      dataset_id: opt.id,
+      title: opt.label,
+      short_title: opt.label,
+      url: "",
+      issued_at: "",
+      category: catId,
+      available: false
+    };
+  });
+});
 
 const activeMapItem = computed(() => {
   const list = currentCategoryItems.value;
@@ -130,16 +213,38 @@ const activeMapItem = computed(() => {
   return list.find((it) => it.key === activeItemKey.value) || list[0];
 });
 
-const isPressureGallery = computed(
-  () => activeCategory.value === "pressure" && currentCategoryItems.value.length > 1
-);
+const isPressureGallery = computed(() => {
+  if (activeCategory.value !== "pressure") return false;
+  return isSnapshotMode.value
+    ? currentCategoryItems.value.length > 0
+    : currentCategoryItems.value.length > 1;
+});
 
 const pressureHeroItem = computed(() =>
-  isPressureGallery.value ? currentCategoryItems.value[0] : null
+  isPressureGallery.value
+    ? currentCategoryItems.value.find((it) => it.key === "F-C0035-001") || null
+    : null
 );
 
 const pressureGridItems = computed(() =>
-  isPressureGallery.value ? currentCategoryItems.value.slice(1) : []
+  isPressureGallery.value
+    ? currentCategoryItems.value.filter((it) => it.key !== "F-C0035-001")
+    : []
+);
+
+const snapshotHasPressureHero = computed(() => Boolean(pressureHeroItem.value));
+const snapshotHasPressureGrid = computed(() => pressureGridItems.value.length > 0);
+
+function isModelAvailableInSnapshot(modelKey) {
+  if (!isSnapshotMode.value) return true;
+  if (modelKey === "best_match") {
+    return Boolean(pointData.value?.open_meteo);
+  }
+  return Boolean(omModelsMap.value && omModelsMap.value[modelKey]);
+}
+
+const snapshotHasCompareModels = computed(
+  () => !isSnapshotMode.value || Object.keys(omModelsMap.value || {}).length > 0
 );
 
 function getItemImageSrc(item) {
@@ -194,6 +299,134 @@ const compareRange = ref("3d"); // "3d" | "7d"
 const compareDateFilter = ref("all"); // "all" | "YYYY-MM-DD"
 const gpsLoading = ref(false);
 const showCatchmentLayer = ref(true);
+
+// ===== 個人天氣快照與事後復盤（僅限正式會員本人存取） =====
+const SNAPSHOT_CHART_GROUPS = [
+  {
+    key: "radar",
+    title: "雷達回波",
+    items: [
+      { id: "O-A0058-003", cat: "radar", label: "台灣鄰近雷達回波", defaultChecked: true },
+      { id: "O-A0058-001", cat: "radar", label: "大範圍雷達回波", defaultChecked: false }
+    ]
+  },
+  {
+    key: "pressure",
+    title: "氣壓／天氣圖（實況＋一週 8 天預測）",
+    items: [
+      { id: "F-C0035-001", cat: "pressure", label: "最新地面天氣圖（實況大圖）", defaultChecked: false },
+      { id: "F-C0035-006", cat: "pressure", label: "氣壓預測 今日（第 0 天）", defaultChecked: true },
+      { id: "F-C0035-007", cat: "pressure", label: "氣壓預測 +1 日", defaultChecked: true },
+      { id: "F-C0035-008", cat: "pressure", label: "氣壓預測 +2 日", defaultChecked: true },
+      { id: "F-C0035-009", cat: "pressure", label: "氣壓預測 +3 日", defaultChecked: true },
+      { id: "F-C0035-010", cat: "pressure", label: "氣壓預測 +4 日", defaultChecked: true },
+      { id: "F-C0035-011", cat: "pressure", label: "氣壓預測 +5 日", defaultChecked: true },
+      { id: "F-C0035-012", cat: "pressure", label: "氣壓預測 +6 日", defaultChecked: true },
+      { id: "F-C0035-013", cat: "pressure", label: "氣壓預測 +7 日", defaultChecked: true }
+    ]
+  },
+  {
+    key: "qpf",
+    title: "定量降雨預報",
+    items: [
+      { id: "F-C0035-015", cat: "qpf", label: "定量降水 0–12h", defaultChecked: true },
+      { id: "F-C0035-017", cat: "qpf", label: "定量降水 12–24h", defaultChecked: true },
+      { id: "F-C0035-023", cat: "qpf", label: "定量降水 24–36h", defaultChecked: false },
+      { id: "F-C0035-024", cat: "qpf", label: "定量降水 36–48h", defaultChecked: false }
+    ]
+  },
+  {
+    key: "rainfall",
+    title: "雨量實測",
+    items: [
+      { id: "rain_today", cat: "rainfall", label: "今日累積雨量", defaultChecked: true },
+      { id: "rain_yesterday", cat: "rainfall", label: "昨日累積雨量", defaultChecked: false },
+      { id: "rain_day_before", cat: "rainfall", label: "前日累積雨量", defaultChecked: false },
+      { id: "rain_qzk8", cat: "rainfall", label: "近 2 日累積雨量", defaultChecked: false },
+      { id: "rain_qzl8", cat: "rainfall", label: "近 3 日累積雨量", defaultChecked: false },
+      { id: "rain_qzm8", cat: "rainfall", label: "近 4 日累積雨量", defaultChecked: false },
+      { id: "rain_qzn8", cat: "rainfall", label: "近 5 日累積雨量", defaultChecked: false }
+    ]
+  },
+  {
+    key: "satellite",
+    title: "衛星雲圖",
+    items: [
+      { id: "O-C0042-008", cat: "satellite", label: "色調強化衛星雲圖", defaultChecked: false },
+      { id: "O-C0042-006", cat: "satellite", label: "紅外線衛星雲圖", defaultChecked: false }
+    ]
+  },
+  {
+    key: "other",
+    title: "波浪與颱風",
+    items: [
+      { id: "F-C0035-020", cat: "wave", label: "波浪分析預報圖", defaultChecked: false },
+      { id: "W-C0034-005", cat: "typhoon", label: "颱風路徑潛勢圖", defaultChecked: false }
+    ]
+  }
+];
+const SNAPSHOT_CHART_OPTIONS = SNAPSHOT_CHART_GROUPS.flatMap((g) => g.items);
+const DEFAULT_SNAPSHOT_CHART_IDS = SNAPSHOT_CHART_OPTIONS.filter(
+  (c) => c.defaultChecked
+).map((c) => c.id);
+
+const weatherSnapshots = ref([]);
+const snapshotsQuota = ref({ used: 0, limit: 10 });
+const snapshotsLoading = ref(false);
+const snapshotsError = ref("");
+const snapshotsSearch = ref("");
+const showSnapshotsDrawer = ref(false);
+
+const showSaveSnapshotModal = ref(false);
+const snapshotSaving = ref(false);
+const snapshotSaveStep = ref("");
+const snapshotSaveError = ref("");
+const snapFormTitle = ref("");
+const snapFormNote = ref("");
+const snapSelectedChartIds = ref([...DEFAULT_SNAPSHOT_CHART_IDS]);
+
+const activeSnapshot = ref(null);
+const activeSnapshotLoading = ref(false);
+const snapshotReviewNote = ref("");
+const snapshotNoteSaving = ref(false);
+const liveStateBackup = ref(null);
+
+const wxToastMessage = ref("");
+let wxToastTimer = null;
+
+function showWxToast(msg, duration = 3500) {
+  wxToastMessage.value = msg;
+  if (wxToastTimer) clearTimeout(wxToastTimer);
+  wxToastTimer = setTimeout(() => {
+    wxToastMessage.value = "";
+    wxToastTimer = null;
+  }, duration);
+}
+
+function clearWxToast() {
+  if (wxToastTimer) {
+    clearTimeout(wxToastTimer);
+    wxToastTimer = null;
+  }
+  wxToastMessage.value = "";
+}
+
+const isSnapshotQuotaFull = computed(
+  () =>
+    snapshotsQuota.value.limit !== null &&
+    snapshotsQuota.value.used >= snapshotsQuota.value.limit
+);
+
+const filteredSnapshots = computed(() => {
+  const kw = snapshotsSearch.value.trim().toLowerCase();
+  if (!kw) return weatherSnapshots.value;
+  return weatherSnapshots.value.filter((s) =>
+    [s.title, s.stage_tag, s.location_label, s.note, s.captured_at]
+      .join(" ")
+      .toLowerCase()
+      .includes(kw)
+  );
+});
 
 const activeOmModelMeta = computed(
   () =>
@@ -256,6 +489,7 @@ function computeSlotPrecipMm(sl, defaultHours, hourlyMap) {
 
 async function loadOpenMeteoModels(force = false) {
   if (!selectedPoint.value) return;
+  if (activeSnapshot.value) return;
   const cKey = `${selectedPoint.value.lat.toFixed(3)},${selectedPoint.value.lon.toFixed(3)}`;
   if (!force && omModelsCoordKey.value === cKey && Object.keys(omModelsMap.value).length > 0) {
     return;
@@ -281,18 +515,22 @@ async function loadOpenMeteoModels(force = false) {
 }
 
 function selectOpenMeteoModel(modelKey) {
+  if (isSnapshotMode.value && !isModelAvailableInSnapshot(modelKey)) return;
   selectedOmModel.value = modelKey;
   cloudTimeIdx.value = 0;
-  if (modelKey !== "best_match") {
+  if (modelKey !== "best_match" && !isSnapshotMode.value) {
     loadOpenMeteoModels(false);
   }
 }
 
 function openModelCompareModal(defaultMetric = "rain") {
+  if (isSnapshotMode.value && !snapshotHasCompareModels.value) return;
   compareMetric.value = defaultMetric;
   compareDateFilter.value = "all";
   showModelCompare.value = true;
-  loadOpenMeteoModels(false);
+  if (!isSnapshotMode.value) {
+    loadOpenMeteoModels(false);
+  }
 }
 
 function closeModelCompareModal() {
@@ -402,7 +640,16 @@ function adjustTempVal(rawStr) {
 
 const sunTimes = computed(() => {
   if (!selectedPoint.value) return null;
-  return calcTaiwanSunTimes(selectedPoint.value.lat, selectedPoint.value.lon);
+  let refDate = new Date();
+  if (activeSnapshot.value?.captured_at) {
+    const parsed = new Date(
+      `${String(activeSnapshot.value.captured_at).slice(0, 19).replace(" ", "T")}+08:00`
+    );
+    if (!Number.isNaN(parsed.getTime())) {
+      refDate = parsed;
+    }
+  }
+  return calcTaiwanSunTimes(selectedPoint.value.lat, selectedPoint.value.lon, refDate);
 });
 
 function getTwWeekdayLabel(dateStr) {
@@ -1020,6 +1267,20 @@ async function loadOverview() {
 }
 
 async function selectCategory(catId, force = false) {
+  if (isSnapshotMode.value) {
+    if (!isCategoryAvailableInSnapshot(catId)) return;
+    activeCategory.value = catId;
+    categoryError.value = "";
+    categoryLoading.value = false;
+    const snapItems = snapshotChartsByCat.value[catId] || [];
+    activeItemKey.value = snapItems[0]?.key || "";
+    if (catId === "pressure") {
+      const hasGrid = snapItems.some((it) => it.key !== "F-C0035-001");
+      pressureViewMode.value = hasGrid ? "grid" : "hero";
+    }
+    return;
+  }
+
   activeCategory.value = catId;
   categoryError.value = "";
   if (catId === "moisture") {
@@ -1144,6 +1405,7 @@ function initPointMap() {
   stationsLayerGroup = L.layerGroup().addTo(mapInstance);
 
   mapInstance.on("click", (e) => {
+    if (activeSnapshot.value) return;
     const lat = Number(e.latlng.lat.toFixed(5));
     const lon = Number(e.latlng.lng.toFixed(5));
     queryCoordinate(lat, lon, "地圖點選位置", "地圖點選", false);
@@ -1185,8 +1447,9 @@ function toggleCatchmentOverlay() {
 function renderPointOnMap(lat, lon, shouldPan = true) {
   if (!mapInstance) return;
   if (!targetMarker) {
-    targetMarker = L.marker([lat, lon], { draggable: true }).addTo(mapInstance);
+    targetMarker = L.marker([lat, lon], { draggable: !activeSnapshot.value }).addTo(mapInstance);
     targetMarker.on("dragend", (ev) => {
+      if (activeSnapshot.value) return;
       const pos = ev.target.getLatLng();
       queryCoordinate(
         Number(pos.lat.toFixed(5)),
@@ -1198,6 +1461,13 @@ function renderPointOnMap(lat, lon, shouldPan = true) {
     });
   } else {
     targetMarker.setLatLng([lat, lon]);
+    if (targetMarker.dragging) {
+      if (activeSnapshot.value) {
+        targetMarker.dragging.disable();
+      } else {
+        targetMarker.dragging.enable();
+      }
+    }
   }
 
   if (shouldPan) {
@@ -1569,6 +1839,10 @@ async function queryCoordinate(
   shouldPan = true,
   saveToHistory = false
 ) {
+  if (activeSnapshot.value) {
+    activeSnapshot.value = null;
+    liveStateBackup.value = null;
+  }
   selectedPoint.value = {
     lat: Number(lat),
     lon: Number(lon),
@@ -1770,6 +2044,517 @@ function handleWeatherKeydown(e) {
     closeLightbox();
   } else if (showModelCompare.value) {
     closeModelCompareModal();
+  } else if (showSaveSnapshotModal.value && !snapshotSaving.value) {
+    showSaveSnapshotModal.value = false;
+  } else if (showSnapshotsDrawer.value) {
+    showSnapshotsDrawer.value = false;
+  }
+}
+
+// ===== 天氣快照 CRUD、CWA 圖資壓縮與歷史還原 =====
+async function loadWeatherSnapshots() {
+  if (isGuest.value) return;
+  snapshotsLoading.value = true;
+  snapshotsError.value = "";
+  try {
+    const res = await fetch("/api/weather/snapshots", {
+      credentials: "same-origin"
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "無法載入歷史天氣快照");
+    }
+    weatherSnapshots.value = data.snapshots || [];
+    if (data.quota) {
+      snapshotsQuota.value = {
+        used: Number(data.quota.used || 0),
+        limit: data.quota.limit === null ? null : Number(data.quota.limit || 10)
+      };
+    }
+  } catch (err) {
+    snapshotsError.value = err.message || "載入快照失敗";
+  } finally {
+    snapshotsLoading.value = false;
+  }
+}
+
+function openSnapshotsDrawer() {
+  if (isGuest.value) return;
+  showSnapshotsDrawer.value = true;
+  loadWeatherSnapshots();
+}
+
+function openSaveSnapshotModal() {
+  if (isGuest.value) return;
+  snapshotSaveError.value = "";
+  const now = new Date();
+  const dateTag = `${String(now.getMonth() + 1).padStart(2, "0")}/${String(now.getDate()).padStart(2, "0")}`;
+  const loc = selectedPoint.value?.label || "全台氣象圖資";
+  snapFormTitle.value = `${loc}・${dateTag} 快照`;
+  snapFormNote.value = "";
+  showSaveSnapshotModal.value = true;
+  loadWeatherSnapshots();
+}
+
+function toggleSnapshotChartOption(chartId) {
+  snapshotSaveError.value = "";
+  const idx = snapSelectedChartIds.value.indexOf(chartId);
+  if (idx !== -1) {
+    snapSelectedChartIds.value.splice(idx, 1);
+  } else {
+    snapSelectedChartIds.value.push(chartId);
+  }
+}
+
+function isChartGroupAllSelected(group) {
+  return group.items.every((it) => snapSelectedChartIds.value.includes(it.id));
+}
+
+function toggleSnapshotChartGroup(group) {
+  snapshotSaveError.value = "";
+  const ids = group.items.map((it) => it.id);
+  if (isChartGroupAllSelected(group)) {
+    snapSelectedChartIds.value = snapSelectedChartIds.value.filter(
+      (id) => !ids.includes(id)
+    );
+  } else {
+    const next = new Set(snapSelectedChartIds.value);
+    ids.forEach((id) => next.add(id));
+    snapSelectedChartIds.value = [...next];
+  }
+}
+
+function resetDefaultSnapshotCharts() {
+  snapshotSaveError.value = "";
+  snapSelectedChartIds.value = [...DEFAULT_SNAPSHOT_CHART_IDS];
+}
+
+function clearAllSnapshotCharts() {
+  snapshotSaveError.value = "";
+  snapSelectedChartIds.value = [];
+}
+
+async function fetchCategoryItemsForSnapshot(cat) {
+  if (Array.isArray(categoryCache.value[cat]) && categoryCache.value[cat].length > 0) {
+    return categoryCache.value[cat];
+  }
+  try {
+    const res = await fetch(`/api/weather/category?cat=${encodeURIComponent(cat)}`, {
+      credentials: "same-origin"
+    });
+    const data = await res.json();
+    if (res.ok && data.ok && Array.isArray(data.items)) {
+      categoryCache.value = { ...categoryCache.value, [cat]: data.items };
+      return data.items;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function loadImageFromBlob(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("圖片解碼失敗"));
+    };
+    img.src = url;
+  });
+}
+
+function canvasToBlobAsync(canvas, type, quality) {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), type, quality);
+  });
+}
+
+async function compressChartBlobToWebp(sourceBlob) {
+  const img = await loadImageFromBlob(sourceBlob);
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  if (!srcW || !srcH) throw new Error("圖片尺寸無效");
+
+  const maxWidth = 1100;
+  const scale = Math.min(1, maxWidth / Math.max(srcW, srcH));
+  const targetW = Math.max(1, Math.round(srcW * scale));
+  const targetH = Math.max(1, Math.round(srcH * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  let mime = "image/webp";
+  let out = await canvasToBlobAsync(canvas, mime, 0.78);
+  if (!out || out.type !== "image/webp") {
+    mime = "image/jpeg";
+    out = await canvasToBlobAsync(canvas, mime, 0.8);
+  }
+  if (!out || out.size <= 0) throw new Error("壓縮氣象圖失敗");
+  return out;
+}
+
+async function fetchAndUploadSingleChart(itemMeta, catName) {
+  const urlsToTry = [itemMeta.url, itemMeta.fallback_url].filter(Boolean);
+  let rawBlob = null;
+  for (const u of urlsToTry) {
+    try {
+      const proxyRes = await fetch(
+        `/api/weather/proxy-image?url=${encodeURIComponent(u)}`,
+        { credentials: "same-origin" }
+      );
+      if (proxyRes.ok) {
+        const b = await proxyRes.blob();
+        if (b && b.size > 0) {
+          rawBlob = b;
+          break;
+        }
+      }
+    } catch {
+      // try fallback
+    }
+  }
+  if (!rawBlob) return null;
+
+  const compressed = await compressChartBlobToWebp(rawBlob);
+  const upRes = await fetch("/api/weather/snapshots/upload-image", {
+    method: "POST",
+    headers: { "Content-Type": compressed.type },
+    credentials: "same-origin",
+    body: compressed
+  });
+  const upData = await upRes.json();
+  if (!upRes.ok || !upData.ok || !upData.key) {
+    return null;
+  }
+  return {
+    key: itemMeta.key || "",
+    title: itemMeta.title || itemMeta.short_title || "氣象圖",
+    category: catName,
+    issued_at: itemMeta.issued_at || "",
+    r2_key: upData.key
+  };
+}
+
+async function submitSaveSnapshot() {
+  if (isGuest.value) return;
+  snapshotSaveError.value = "";
+  const title = snapFormTitle.value.trim();
+  if (!title) {
+    snapshotSaveError.value = "請填寫快照名稱";
+    return;
+  }
+  if (isSnapshotQuotaFull.value) {
+    snapshotSaveError.value = `已達個人快照上限（${snapshotsQuota.value.limit} 筆），請先刪除舊快照再儲存。`;
+    return;
+  }
+
+  snapshotSaving.value = true;
+  snapshotSaveStep.value = "準備定點與 4 模型資料中...";
+
+  try {
+    // 若目前有查詢定點且尚未載入 4 模型，先自動補抓讓快照包含完整 4 模型預報
+    if (selectedPoint.value && Object.keys(omModelsMap.value || {}).length === 0) {
+      await loadOpenMeteoModels(false);
+    }
+
+    // 整理勾選要附帶儲存的 CWA 氣象圖
+    const chosenOpts = SNAPSHOT_CHART_OPTIONS.filter((opt) =>
+      snapSelectedChartIds.value.includes(opt.id)
+    );
+    const neededCats = [...new Set(chosenOpts.map((o) => o.cat))];
+    if (neededCats.length > 0) {
+      snapshotSaveStep.value = "取得中央氣象署圖資清單...";
+      await Promise.all(neededCats.map((c) => fetchCategoryItemsForSnapshot(c)));
+    }
+
+    const matchedPairs = [];
+    for (const opt of chosenOpts) {
+      const catList = categoryCache.value[opt.cat] || [];
+      const matchedItem =
+        catList.find((it) => it.key === opt.id || it.dataset_id === opt.id) || null;
+      if (matchedItem && (matchedItem.url || matchedItem.fallback_url)) {
+        matchedPairs.push({ opt, item: matchedItem });
+      }
+    }
+
+    const uploadedCharts = [];
+    const BATCH_SIZE = 4;
+    let doneCount = 0;
+    for (let i = 0; i < matchedPairs.length; i += BATCH_SIZE) {
+      const batch = matchedPairs.slice(i, i + BATCH_SIZE);
+      snapshotSaveStep.value = `壓縮上傳氣象圖（${Math.min(i + batch.length, matchedPairs.length)} / ${matchedPairs.length}）...`;
+      const results = await Promise.all(
+        batch.map(({ opt, item }) => fetchAndUploadSingleChart(item, opt.cat))
+      );
+      for (const r of results) {
+        if (r) uploadedCharts.push(r);
+      }
+      doneCount += batch.length;
+      snapshotSaveStep.value = `已完成 ${doneCount} / ${matchedPairs.length} 張氣象圖...`;
+    }
+
+    snapshotSaveStep.value = "儲存天氣快照中...";
+    const res = await fetch("/api/weather/snapshots", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({
+        title,
+        stage_tag: "",
+        location_label: selectedPoint.value?.label || "",
+        lat: selectedPoint.value?.lat ?? null,
+        lon: selectedPoint.value?.lon ?? null,
+        elevation_m: catchmentData.value?.elevationM ?? null,
+        note: snapFormNote.value.trim(),
+        point_data: pointData.value || {},
+        catchment_data: catchmentData.value || {},
+        models_data: omModelsMap.value || {},
+        charts: uploadedCharts
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "儲存天氣快照失敗");
+    }
+
+    showSaveSnapshotModal.value = false;
+    await loadWeatherSnapshots();
+    showWxToast(
+      uploadedCharts.length > 0
+        ? `已儲存天氣快照（含 ${uploadedCharts.length} 張壓縮氣象圖）`
+        : "已儲存天氣快照"
+    );
+  } catch (err) {
+    snapshotSaveError.value = err.message || "儲存快照失敗，請稍後再試";
+  } finally {
+    snapshotSaving.value = false;
+    snapshotSaveStep.value = "";
+  }
+}
+
+async function openSnapshotReplay(snapSummary) {
+  if (isGuest.value || !snapSummary?.id) return;
+  activeSnapshotLoading.value = true;
+  snapshotsError.value = "";
+  try {
+    const res = await fetch(
+      `/api/weather/snapshots/${encodeURIComponent(snapSummary.id)}`,
+      { credentials: "same-origin" }
+    );
+    const data = await res.json();
+    if (!res.ok || !data.ok || !data.snapshot) {
+      throw new Error(data.error || "無法載入此筆天氣快照");
+    }
+    const snap = data.snapshot;
+
+    // 首次進入快照模式時先暫存目前即時查詢狀態，方便一鍵返回
+    if (!activeSnapshot.value) {
+      liveStateBackup.value = {
+        activeMainTab: activeMainTab.value,
+        activeCategory: activeCategory.value,
+        activeItemKey: activeItemKey.value,
+        pressureViewMode: pressureViewMode.value,
+        selectedOmModel: selectedOmModel.value,
+        selectedPoint: selectedPoint.value ? { ...selectedPoint.value } : null,
+        pointData: pointData.value,
+        catchmentData: catchmentData.value,
+        omModelsMap: omModelsMap.value,
+        omModelsCoordKey: omModelsCoordKey.value
+      };
+    }
+
+    activeSnapshot.value = snap;
+    snapshotReviewNote.value = snap.note || "";
+    showSnapshotsDrawer.value = false;
+    categoryError.value = "";
+    categoryLoading.value = false;
+    imgErrorMap.value = {};
+
+    const hasPoint =
+      snap.point_data &&
+      typeof snap.point_data === "object" &&
+      Object.keys(snap.point_data).length > 0 &&
+      snap.lat !== null &&
+      snap.lat !== undefined &&
+      snap.lon !== null &&
+      snap.lon !== undefined;
+
+    const hasCharts = Array.isArray(snap.charts) && snap.charts.length > 0;
+
+    // 預選第一個快照有封存的圖資分類（優先保留當前分類若有封存）
+    if (hasCharts) {
+      const firstAvailCat =
+        (isCategoryAvailableInSnapshot(activeCategory.value)
+          ? activeCategory.value
+          : MAP_CATEGORIES.find((c) => isCategoryAvailableInSnapshot(c.id))?.id) || "";
+      if (firstAvailCat) {
+        activeCategory.value = firstAvailCat;
+        const catItems = snapshotChartsByCat.value[firstAvailCat] || [];
+        activeItemKey.value = catItems[0]?.key || "";
+        if (firstAvailCat === "pressure") {
+          pressureViewMode.value = catItems.some((it) => it.key !== "F-C0035-001")
+            ? "grid"
+            : "hero";
+        }
+      }
+    }
+
+    // 盡量留在原本所在的頁籤，僅當目前頁籤在此快照無資料時才切到有資料的頁籤
+    if (activeMainTab.value === "overview" && !hasCharts && hasPoint) {
+      activeMainTab.value = "point";
+    } else if (activeMainTab.value === "point" && !hasPoint && hasCharts) {
+      activeMainTab.value = "overview";
+    }
+
+    if (hasPoint) {
+      selectedPoint.value = {
+        lat: Number(snap.lat),
+        lon: Number(snap.lon),
+        label: snap.location_label || `${Number(snap.lat).toFixed(4)}, ${Number(snap.lon).toFixed(4)}`,
+        formatLabel: `歷史快照（${snap.captured_at}）`
+      };
+      pointData.value = snap.point_data;
+      catchmentData.value =
+        snap.catchment_data && Object.keys(snap.catchment_data).length > 0
+          ? snap.catchment_data
+          : null;
+      omModelsMap.value =
+        snap.models_data && typeof snap.models_data === "object" ? snap.models_data : {};
+      omModelsCoordKey.value = `${Number(snap.lat).toFixed(3)},${Number(snap.lon).toFixed(3)}`;
+      selectedOmModel.value = pointData.value?.open_meteo
+        ? "best_match"
+        : Object.keys(omModelsMap.value)[0] || "best_match";
+      cloudTimeIdx.value = 0;
+
+      if (activeMainTab.value === "point") {
+        await nextTick();
+        if (!mapInstance) initPointMap();
+        renderPointOnMap(snap.lat, snap.lon, true);
+        renderStationsOnMap();
+        if (catchmentData.value?.ok) {
+          updateTargetCatchmentTooltip(catchmentData.value);
+          renderFunnelCircle(snap.lat, snap.lon, catchmentData.value.funnelRadiusM || 0);
+        }
+      }
+    } else {
+      selectedPoint.value = null;
+      pointData.value = null;
+      catchmentData.value = null;
+      omModelsMap.value = {};
+    }
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    showWxToast(`已還原歷史快照「${snap.title}」`);
+  } catch (err) {
+    snapshotsError.value = err.message || "載入快照失敗";
+  } finally {
+    activeSnapshotLoading.value = false;
+  }
+}
+
+function exitSnapshotReplay() {
+  const backup = liveStateBackup.value;
+  activeSnapshot.value = null;
+  liveStateBackup.value = null;
+  imgErrorMap.value = {};
+  if (backup) {
+    activeCategory.value = backup.activeCategory || (cwaConfigured.value ? "radar" : "rainfall");
+    activeItemKey.value = backup.activeItemKey || "";
+    pressureViewMode.value = backup.pressureViewMode || "grid";
+    selectedOmModel.value = backup.selectedOmModel || "best_match";
+    selectedPoint.value = backup.selectedPoint;
+    pointData.value = backup.pointData;
+    catchmentData.value = backup.catchmentData;
+    omModelsMap.value = backup.omModelsMap || {};
+    omModelsCoordKey.value = backup.omModelsCoordKey || "";
+    if (backup.selectedPoint && mapInstance) {
+      renderPointOnMap(backup.selectedPoint.lat, backup.selectedPoint.lon, true);
+      renderStationsOnMap();
+    } else if (targetMarker?.dragging) {
+      targetMarker.dragging.enable();
+    }
+    if (
+      activeMainTab.value === "overview" &&
+      activeCategory.value !== "moisture" &&
+      !categoryCache.value[activeCategory.value]?.length
+    ) {
+      selectCategory(activeCategory.value, false);
+    }
+  } else if (targetMarker?.dragging) {
+    targetMarker.dragging.enable();
+  }
+  showWxToast("已回到即時氣象查詢");
+}
+
+async function saveSnapshotReviewNote() {
+  if (!activeSnapshot.value) return;
+  snapshotNoteSaving.value = true;
+  try {
+    const res = await fetch(
+      `/api/weather/snapshots/${encodeURIComponent(activeSnapshot.value.id)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          title: activeSnapshot.value.title,
+          stage_tag: activeSnapshot.value.stage_tag,
+          note: snapshotReviewNote.value.trim()
+        })
+      }
+    );
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "儲存復盤筆記失敗");
+    }
+    activeSnapshot.value = {
+      ...activeSnapshot.value,
+      note: snapshotReviewNote.value.trim(),
+      updated_at: data.snapshot?.updated_at || activeSnapshot.value.updated_at
+    };
+    await loadWeatherSnapshots();
+    showWxToast("已更新事後復盤筆記");
+  } catch (err) {
+    showWxToast(err.message || "儲存失敗");
+  } finally {
+    snapshotNoteSaving.value = false;
+  }
+}
+
+async function deleteWeatherSnapshot(snap) {
+  if (!snap?.id) return;
+  if (!confirm(`確定要永久刪除天氣快照「${snap.title}」嗎？（含已保存的氣象圖，無法復原）`)) {
+    return;
+  }
+  try {
+    const res = await fetch(`/api/weather/snapshots/${encodeURIComponent(snap.id)}`, {
+      method: "DELETE",
+      credentials: "same-origin"
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "刪除失敗");
+    }
+    if (activeSnapshot.value?.id === snap.id) {
+      exitSnapshotReplay();
+    }
+    await loadWeatherSnapshots();
+    showWxToast("已刪除天氣快照");
+  } catch (err) {
+    snapshotsError.value = err.message || "刪除快照失敗";
   }
 }
 
@@ -1780,6 +2565,18 @@ watch(activeMainTab, async (tab) => {
       initPointMap();
     } else {
       mapInstance.invalidateSize(false);
+      if (selectedPoint.value) {
+        renderPointOnMap(selectedPoint.value.lat, selectedPoint.value.lon, true);
+        renderStationsOnMap();
+        if (catchmentData.value?.ok) {
+          updateTargetCatchmentTooltip(catchmentData.value);
+          renderFunnelCircle(
+            selectedPoint.value.lat,
+            selectedPoint.value.lon,
+            catchmentData.value.funnelRadiusM || 0
+          );
+        }
+      }
     }
   }
 });
@@ -1787,11 +2584,15 @@ watch(activeMainTab, async (tab) => {
 onMounted(() => {
   loadOverview();
   loadWeatherHistory();
+  if (!isGuest.value) {
+    loadWeatherSnapshots();
+  }
   document.addEventListener("click", handleDocumentClick);
   document.addEventListener("keydown", handleWeatherKeydown);
 });
 
 onBeforeUnmount(() => {
+  clearWxToast();
   document.removeEventListener("click", handleDocumentClick);
   document.removeEventListener("keydown", handleWeatherKeydown);
   if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
@@ -1819,13 +2620,63 @@ onBeforeUnmount(() => {
           整合中央氣象署大範圍圖資、警特報、定點測站雨量、水利署水位站與集水區觀察員水文評估。
         </p>
       </div>
-      <div v-if="serverTimeTw" class="header-time">
+      <div v-if="isSnapshotMode" class="header-time header-time-snap">
+        快照時間 {{ activeSnapshot.captured_at }}
+      </div>
+      <div v-else-if="serverTimeTw" class="header-time">
         台灣時間 {{ serverTimeTw }}
       </div>
     </header>
 
-    <!-- 置頂：CWA API 金鑰尚未設定提醒（僅於未設定時顯示） -->
-    <div v-if="!cwaConfigured" class="config-notice">
+    <!-- 正在檢視個人歷史天氣快照（僅顯示快照封存資料，隱藏即時警特報與未封存項目） -->
+    <section v-if="activeSnapshot" class="snap-replay-shell">
+      <div class="snap-replay-banner">
+        <div class="snap-replay-info">
+          <span class="snap-replay-pill">📸 歷史天氣快照</span>
+          <strong class="snap-replay-title">{{ activeSnapshot.title }}</strong>
+          <span class="snap-replay-time">
+            拍攝時間：{{ activeSnapshot.captured_at }}
+            <template v-if="activeSnapshot.location_label">
+              · {{ activeSnapshot.location_label }}
+            </template>
+            <template v-if="activeSnapshot.elevation_m !== null && activeSnapshot.elevation_m !== undefined">
+              （{{ Math.round(activeSnapshot.elevation_m) }} m）
+            </template>
+            <template v-if="snapshotHasCharts">
+              · 已封存 {{ snapshotChartsList.length }} 張氣象圖
+            </template>
+          </span>
+        </div>
+        <button type="button" class="snap-exit-btn" @click="exitSnapshotReplay">
+          ↩ 回到即時查詢
+        </button>
+      </div>
+
+      <!-- 事後實際天氣復盤筆記 -->
+      <div class="snap-review-card">
+        <div class="snap-card-head">
+          <strong>📝 事後實際天氣復盤筆記（記錄現場實況與各模型準確度）</strong>
+          <button
+            type="button"
+            class="snap-save-note-btn"
+            :disabled="snapshotNoteSaving"
+            @click="saveSnapshotReviewNote"
+          >
+            {{ snapshotNoteSaving ? "儲存中..." : "儲存復盤筆記" }}
+          </button>
+        </div>
+        <textarea
+          v-model="snapshotReviewNote"
+          rows="2"
+          maxlength="2000"
+          class="snap-review-textarea"
+          placeholder="例如：實際上午晴朗無風，14:30 起白牆、16:00 下小雨約 3mm，這次 ECMWF 預報最準、GFS 偏樂觀..."
+        ></textarea>
+      </div>
+    </section>
+
+    <!-- 置頂：CWA API 金鑰尚未設定提醒（僅於即時模式且未設定時顯示） -->
+    <div v-if="!isSnapshotMode && !cwaConfigured" class="config-notice">
       <strong>尚未設定中央氣象署 API 金鑰（<code>CWA_API_KEY</code>）</strong>
       <span>
         目前「雨量實測直連圖」、「集水區觀察員（accTW）」、「水利署即時水位站」與「地名搜尋」均可直接使用；
@@ -1833,9 +2684,9 @@ onBeforeUnmount(() => {
       </span>
     </div>
 
-    <!-- 置頂：天氣警特報橫幅（W-C0033-001） -->
+    <!-- 置頂：天氣警特報橫幅（即時資訊，快照模式不顯示以免混淆） -->
     <section
-      v-if="cwaConfigured"
+      v-if="!isSnapshotMode && cwaConfigured"
       :class="['alert-banner', alerts.length > 0 ? 'has-alerts' : 'no-alerts']"
     >
       <div class="alert-top">
@@ -1874,25 +2725,33 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 兩大主頁籤（手機閱讀更單純） -->
+    <!-- 兩大主頁籤（快照模式下僅開放該快照有封存的分頁） -->
     <div class="main-tab-bar" role="tablist">
       <button
         type="button"
         role="tab"
         :aria-selected="activeMainTab === 'overview'"
+        :disabled="isSnapshotMode && !snapshotHasCharts"
+        :title="isSnapshotMode && !snapshotHasCharts ? '此快照未封存全台氣象圖資' : ''"
         :class="['main-tab-btn', { active: activeMainTab === 'overview' }]"
-        @click="activeMainTab = 'overview'"
+        @click="(!isSnapshotMode || snapshotHasCharts) && (activeMainTab = 'overview')"
       >
         全台氣象圖資
+        <template v-if="isSnapshotMode">
+          （{{ snapshotHasCharts ? `${snapshotChartsList.length} 張` : "無快照" }}）
+        </template>
       </button>
       <button
         type="button"
         role="tab"
         :aria-selected="activeMainTab === 'point'"
+        :disabled="isSnapshotMode && !snapshotHasPoint"
+        :title="isSnapshotMode && !snapshotHasPoint ? '此快照未封存定點測站與水文資料' : ''"
         :class="['main-tab-btn', { active: activeMainTab === 'point' }]"
-        @click="activeMainTab = 'point'"
+        @click="(!isSnapshotMode || snapshotHasPoint) && (activeMainTab = 'point')"
       >
         定點測站與水文查詢
+        <template v-if="isSnapshotMode && !snapshotHasPoint">（無快照）</template>
       </button>
     </div>
 
@@ -1905,6 +2764,14 @@ onBeforeUnmount(() => {
           v-for="cat in MAP_CATEGORIES"
           :key="cat.id"
           type="button"
+          :disabled="isSnapshotMode && !isCategoryAvailableInSnapshot(cat.id)"
+          :title="
+            isSnapshotMode && !isCategoryAvailableInSnapshot(cat.id)
+              ? cat.id === 'moisture'
+                ? '水氣動態為即時互動圖，無快照資料'
+                : '此快照未封存此分類圖資'
+              : ''
+          "
           :class="['cat-pill', { active: activeCategory === cat.id }]"
           @click="selectCategory(cat.id)"
         >
@@ -1913,8 +2780,8 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="map-viewer-card">
-        <!-- 水氣動態（Windy 互動大圖：可切換高度層／模式／等壓線並播放未來幾天水氣變化） -->
-        <template v-if="activeCategory === 'moisture'">
+        <!-- 水氣動態（僅即時模式顯示；快照模式已停用按鈕） -->
+        <template v-if="!isSnapshotMode && activeCategory === 'moisture'">
           <div class="moisture-toolbar">
             <div class="moisture-ctrl-group">
               <span class="moisture-ctrl-label">圖層</span>
@@ -1994,26 +2861,32 @@ onBeforeUnmount(() => {
           <div v-if="isPressureGallery" class="sub-item-pills">
             <button
               type="button"
+              :disabled="isSnapshotMode && !snapshotHasPressureGrid"
+              :title="isSnapshotMode && !snapshotHasPressureGrid ? '此快照未封存一週氣壓預測圖' : ''"
+              :class="['sub-pill', { active: pressureViewMode === 'grid' }]"
+              @click="(!isSnapshotMode || snapshotHasPressureGrid) && (pressureViewMode = 'grid')"
+            >
+              一週氣壓預測（{{ isSnapshotMode ? `${pressureGridItems.length} 日` : "8 日並排" }}）
+            </button>
+            <button
+              type="button"
+              :disabled="isSnapshotMode && !snapshotHasPressureHero"
+              :title="isSnapshotMode && !snapshotHasPressureHero ? '此快照未封存最新地面天氣圖' : ''"
               :class="['sub-pill', { active: pressureViewMode === 'hero' }]"
-              @click="pressureViewMode = 'hero'"
+              @click="(!isSnapshotMode || snapshotHasPressureHero) && (pressureViewMode = 'hero')"
             >
               最新地面天氣圖（大圖）
             </button>
-            <button
-              type="button"
-              :class="['sub-pill', { active: pressureViewMode === 'grid' }]"
-              @click="pressureViewMode = 'grid'"
-            >
-              一週氣壓預測（8 日並排）
-            </button>
           </div>
-          <div v-else-if="currentCategoryItems.length > 1" class="sub-item-pills">
+          <div v-else-if="displaySubPillItems.length > 1" class="sub-item-pills">
             <button
-              v-for="it in currentCategoryItems"
+              v-for="it in displaySubPillItems"
               :key="it.key"
               type="button"
+              :disabled="isSnapshotMode && !it.available"
+              :title="isSnapshotMode && !it.available ? '此快照未封存此張圖資' : ''"
               :class="['sub-pill', { active: activeMapItem?.key === it.key }]"
-              @click="activeItemKey = it.key"
+              @click="it.available && (activeItemKey = it.key)"
             >
               {{ it.short_title || it.title }}
             </button>
@@ -2028,6 +2901,7 @@ onBeforeUnmount(() => {
           </div>
 
           <button
+            v-if="!isSnapshotMode"
             type="button"
             class="btn btn-outline btn-sm"
             :disabled="categoryLoading || overviewLoading"
@@ -2035,6 +2909,9 @@ onBeforeUnmount(() => {
           >
             {{ categoryLoading ? "更新中..." : "重新整理" }}
           </button>
+          <span v-else class="snap-viewer-tag">
+            📸 快照封存圖資
+          </span>
         </div>
 
         <div v-if="categoryLoading" class="viewer-state">
@@ -2076,7 +2953,13 @@ onBeforeUnmount(() => {
 
           <div v-else class="pressure-grid-section">
             <div class="pressure-grid-head">
-              <strong>一週氣壓預測圖（第 0～7 天並排）</strong>
+              <strong>
+                {{
+                  isSnapshotMode
+                    ? `一週氣壓預測圖（快照封存 ${pressureGridItems.length} 日）`
+                    : "一週氣壓預測圖（第 0～7 天並排）"
+                }}
+              </strong>
               <span class="viewer-time">點擊任一張小圖可放大檢視</span>
             </div>
             <div class="pressure-grid">
@@ -2169,8 +3052,8 @@ onBeforeUnmount(() => {
     <!-- 分頁二：定點測站與水文查詢（魯地圖＋座標／名稱＋CWA＋水利署＋集水區） -->
     <!-- =================================================== -->
     <section v-show="activeMainTab === 'point'" class="point-panel">
-      <!-- 四合一搜尋列 -->
-      <div class="search-card">
+      <!-- 四合一搜尋列（僅即時模式顯示；快照模式鎖定為該快照點位） -->
+      <div v-if="!isSnapshotMode" class="search-card">
         <div ref="searchBoxRef" class="search-input-wrap">
           <form class="search-form" @submit.prevent="handleSearchSubmit">
             <input
@@ -2381,6 +3264,7 @@ onBeforeUnmount(() => {
               <div class="card-head-row">
                 <h2 class="card-title">集水區觀察員分析</h2>
                 <a
+                  v-if="!isSnapshotMode"
                   :href="catchmentData?.sourceUrl || buildAccTwDeepLink(selectedPoint.lat, selectedPoint.lon)"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -2594,7 +3478,7 @@ onBeforeUnmount(() => {
                     </span>
                   </h2>
                 </div>
-                <div class="cloud-head-actions">
+                <div v-if="!isSnapshotMode" class="cloud-head-actions">
                   <a
                     :href="buildWindyDeepLink(selectedPoint.lat, selectedPoint.lon)"
                     target="_blank"
@@ -2615,7 +3499,8 @@ onBeforeUnmount(() => {
                     :key="`fc-${m.key}`"
                     type="button"
                     :class="['om-pill', { active: selectedOmModel === m.key }]"
-                    :disabled="omModelsLoading && selectedOmModel === m.key"
+                    :disabled="(omModelsLoading && selectedOmModel === m.key) || (isSnapshotMode && !isModelAvailableInSnapshot(m.key))"
+                    :title="isSnapshotMode && !isModelAvailableInSnapshot(m.key) ? '此快照未封存此模式資料' : ''"
                     @click="selectOpenMeteoModel(m.key)"
                   >
                     {{ m.short }}
@@ -2624,6 +3509,8 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="om-compare-btn"
+                  :disabled="isSnapshotMode && !snapshotHasCompareModels"
+                  :title="isSnapshotMode && !snapshotHasCompareModels ? '此快照未封存 4 模型比對資料' : ''"
                   @click="openModelCompareModal('rain')"
                 >
                   4模型比對
@@ -2688,7 +3575,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div v-if="sunTimes" class="brief-box">
-                  <span class="brief-label">今日日出／日落</span>
+                  <span class="brief-label">{{ isSnapshotMode ? "當日日出／日落" : "今日日出／日落" }}</span>
                   <strong class="brief-val">
                     {{ sunTimes.sunrise }} – {{ sunTimes.sunset }}
                   </strong>
@@ -2858,7 +3745,7 @@ onBeforeUnmount(() => {
                 <div>
                   <h2 class="card-title">0～4,000m 登山高度層雲霧與風速（未來 7 天）</h2>
                 </div>
-                <div class="cloud-head-actions">
+                <div v-if="!isSnapshotMode" class="cloud-head-actions">
                   <a
                     :href="buildWindyDeepLink(selectedPoint.lat, selectedPoint.lon)"
                     target="_blank"
@@ -2879,6 +3766,8 @@ onBeforeUnmount(() => {
                     :key="`cl-${m.key}`"
                     type="button"
                     :class="['om-pill', { active: selectedOmModel === m.key }]"
+                    :disabled="isSnapshotMode && !isModelAvailableInSnapshot(m.key)"
+                    :title="isSnapshotMode && !isModelAvailableInSnapshot(m.key) ? '此快照未封存此模式資料' : ''"
                     @click="selectOpenMeteoModel(m.key)"
                   >
                     {{ m.label }}
@@ -2887,6 +3776,8 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="om-compare-btn"
+                  :disabled="isSnapshotMode && !snapshotHasCompareModels"
+                  :title="isSnapshotMode && !snapshotHasCompareModels ? '此快照未封存 4 模型比對資料' : ''"
                   @click="openModelCompareModal('all')"
                 >
                   4模型比對
@@ -3280,18 +4171,377 @@ onBeforeUnmount(() => {
       </div>
     </Teleport>
 
-    <!-- 圖片放大 Lightbox（z-index 高於 topbar 1300） -->
-    <div v-if="lightboxUrl" class="wx-lightbox" @click.self="closeLightbox">
-      <div class="wx-lightbox-card">
-        <div class="wx-lightbox-head">
-          <strong>{{ lightboxTitle }}</strong>
-          <button type="button" class="close-x-btn" @click="closeLightbox">✕</button>
-        </div>
-        <div class="wx-lightbox-body">
-          <img :src="lightboxUrl" :alt="lightboxTitle" class="wx-lightbox-img" />
+    <!-- 右側固定垂直置中功能列（個人天氣快照，僅正式會員顯示；手機版轉為底部橫排） -->
+    <aside v-if="!isGuest" class="floating-toolbar" aria-label="天氣快照功能列">
+      <button
+        v-if="!isSnapshotMode"
+        type="button"
+        class="toolbar-btn toolbar-primary"
+        :disabled="snapshotSaving"
+        @click="openSaveSnapshotModal"
+      >
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+          <circle cx="12" cy="13" r="4" />
+        </svg>
+        <span class="mobile-label">存快照</span>
+        <span class="toolbar-tooltip">儲存此刻天氣快照（含氣象圖）</span>
+      </button>
+
+      <button
+        type="button"
+        class="toolbar-btn toolbar-history"
+        @click="openSnapshotsDrawer"
+      >
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l4 2" />
+        </svg>
+        <span v-if="weatherSnapshots.length > 0" class="toolbar-badge">
+          {{ weatherSnapshots.length }}
+        </span>
+        <span class="mobile-label">快照</span>
+        <span class="toolbar-tooltip">
+          我的歷史快照（{{ weatherSnapshots.length }}{{ snapshotsQuota.limit !== null ? ` / ${snapshotsQuota.limit}` : "" }}）
+        </span>
+      </button>
+
+      <template v-if="activeSnapshot">
+        <div class="toolbar-divider"></div>
+        <button
+          type="button"
+          class="toolbar-btn toolbar-back"
+          @click="exitSnapshotReplay"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <line x1="19" y1="12" x2="5" y2="12" />
+            <polyline points="12 19 5 12 12 5" />
+          </svg>
+          <span class="mobile-label">即時</span>
+          <span class="toolbar-tooltip">離開快照，回到即時查詢</span>
+        </button>
+      </template>
+    </aside>
+
+    <!-- 儲存此刻天氣快照彈窗 -->
+    <Teleport to="body">
+      <div
+        v-if="showSaveSnapshotModal"
+        class="snap-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="save-snap-title"
+        @mousedown.self="!snapshotSaving && (showSaveSnapshotModal = false)"
+      >
+        <div class="snap-modal-card">
+          <div class="snap-modal-head">
+            <div>
+              <h3 id="save-snap-title" class="snap-modal-title">📸 儲存此刻天氣快照</h3>
+              <p class="snap-modal-sub">
+                個人專屬復盤資料庫（僅自己可見）；系統會自動壓縮所選氣象署圖資為輕量 WebP 一併封存。
+              </p>
+            </div>
+            <button
+              type="button"
+              class="close-x-btn"
+              :disabled="snapshotSaving"
+              @click="showSaveSnapshotModal = false"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="snap-quota-bar">
+            <span class="snap-quota-text">
+              <template v-if="snapshotsQuota.limit !== null">
+                目前額度：已存 <strong>{{ snapshotsQuota.used }}</strong> / {{ snapshotsQuota.limit }} 筆
+              </template>
+              <template v-else>
+                目前已存 <strong>{{ snapshotsQuota.used }}</strong> 筆
+              </template>
+            </span>
+            <button
+              v-if="isSnapshotQuotaFull"
+              type="button"
+              class="snap-link-btn"
+              @click="showSaveSnapshotModal = false; openSnapshotsDrawer()"
+            >
+              前往刪除舊快照 →
+            </button>
+          </div>
+
+          <div v-if="selectedPoint" class="snap-point-summary">
+            📍 將同步封存定點「<strong>{{ selectedPoint.label }}</strong>」之最近 3 氣象站實測、水利署水位、集水區面積、7 天預報與 <strong>4 大國際模型（ECMWF／GFS／JMA／ICON）逐 3h 資料</strong>。
+          </div>
+          <div v-else class="snap-point-summary muted">
+            ℹ️ 目前尚未查詢定點座標，這次將只保存下方勾選的中央氣象署圖資；若想同時記錄山頭／溪谷數值，可先到「定點測站與水文查詢」點選地點再儲存。
+          </div>
+
+          <p v-if="snapshotSaveError" class="snap-error-banner">{{ snapshotSaveError }}</p>
+
+          <div class="snap-form-body">
+            <div class="snap-field">
+              <label class="snap-label" for="snap-title-input">快照名稱 *</label>
+              <input
+                id="snap-title-input"
+                v-model="snapFormTitle"
+                type="text"
+                maxlength="100"
+                class="snap-input"
+                :disabled="snapshotSaving"
+                placeholder="例如：干卓萬群峰・D-3 行前預報"
+              />
+            </div>
+
+            <div class="snap-field">
+              <div class="snap-label-row">
+                <label class="snap-label">
+                  附帶保存中央氣象署圖資（已選 {{ snapSelectedChartIds.length }} / {{ SNAPSHOT_CHART_OPTIONS.length }} 張）
+                </label>
+                <div class="snap-chart-quick-actions">
+                  <button
+                    type="button"
+                    class="snap-mini-btn"
+                    :disabled="snapshotSaving"
+                    @click="resetDefaultSnapshotCharts"
+                  >
+                    預設組合
+                  </button>
+                  <button
+                    type="button"
+                    class="snap-mini-btn"
+                    :disabled="snapshotSaving"
+                    @click="clearAllSnapshotCharts"
+                  >
+                    全部取消
+                  </button>
+                </div>
+              </div>
+              <div class="snap-chart-groups">
+                <div
+                  v-for="group in SNAPSHOT_CHART_GROUPS"
+                  :key="group.key"
+                  class="snap-chart-group"
+                >
+                  <div class="snap-chart-group-head">
+                    <span class="snap-chart-group-title">{{ group.title }}</span>
+                    <button
+                      type="button"
+                      class="snap-group-toggle-btn"
+                      :disabled="snapshotSaving"
+                      @click="toggleSnapshotChartGroup(group)"
+                    >
+                      {{ isChartGroupAllSelected(group) ? "取消本組" : "全選本組" }}
+                    </button>
+                  </div>
+                  <div class="snap-chart-picker">
+                    <label
+                      v-for="opt in group.items"
+                      :key="opt.id"
+                      :class="[
+                        'snap-chart-check',
+                        { checked: snapSelectedChartIds.includes(opt.id) }
+                      ]"
+                    >
+                      <input
+                        type="checkbox"
+                        :checked="snapSelectedChartIds.includes(opt.id)"
+                        :disabled="snapshotSaving"
+                        @change="toggleSnapshotChartOption(opt.id)"
+                      />
+                      <span>{{ opt.label }}</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+              <p class="snap-chart-note">
+                註：「水氣動態」為 Windy 即時互動地圖，受限跨網域安全機制無法轉存靜態圖；若已查詢定點，該處 7 天逐 3 小時雲量／濕度（水氣）與 4 模型數值皆會完整封存於快照中。
+              </p>
+            </div>
+
+            <div class="snap-field">
+              <label class="snap-label" for="snap-note-input">備註／當時判斷（選填，下山後也可隨時補寫復盤）</label>
+              <textarea
+                id="snap-note-input"
+                v-model="snapFormNote"
+                rows="2"
+                maxlength="2000"
+                class="snap-textarea"
+                :disabled="snapshotSaving"
+                placeholder="例如：ECMWF 報午後雷陣雨，GFS 報晴天，等下山來驗證哪個準..."
+              ></textarea>
+            </div>
+          </div>
+
+          <div class="snap-modal-foot">
+            <span v-if="snapshotSaving" class="snap-progress-text">{{ snapshotSaveStep }}</span>
+            <div class="snap-foot-btns">
+              <button
+                type="button"
+                class="snap-btn-outline"
+                :disabled="snapshotSaving"
+                @click="showSaveSnapshotModal = false"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="snap-btn-primary"
+                :disabled="snapshotSaving || isSnapshotQuotaFull"
+                @click="submitSaveSnapshot"
+              >
+                {{ snapshotSaving ? "壓縮儲存中..." : "確認儲存快照" }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
+    </Teleport>
+
+    <!-- 我的歷史天氣快照紀錄彈窗 -->
+    <Teleport to="body">
+      <div
+        v-if="showSnapshotsDrawer"
+        class="snap-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="list-snap-title"
+        @mousedown.self="showSnapshotsDrawer = false"
+      >
+        <div class="snap-modal-card snap-list-modal">
+          <div class="snap-modal-head">
+            <div>
+              <h3 id="list-snap-title" class="snap-modal-title">
+                🗂️ 我的歷史天氣快照（{{ weatherSnapshots.length }}{{ snapshotsQuota.limit !== null ? ` / ${snapshotsQuota.limit}` : "" }}）
+              </h3>
+              <p class="snap-modal-sub">
+                僅限本人可見；點「檢視還原」可完整重現當時的測站、7 天預報、4 模型對照與氣象圖，並補寫事後復盤。
+              </p>
+            </div>
+            <button
+              type="button"
+              class="close-x-btn"
+              @click="showSnapshotsDrawer = false"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="snap-list-toolbar">
+            <input
+              v-model="snapshotsSearch"
+              type="text"
+              class="snap-input"
+              placeholder="搜尋快照名稱、地點、階段或復盤筆記..."
+            />
+            <button
+              type="button"
+              class="snap-btn-primary snap-btn-sm"
+              @click="showSnapshotsDrawer = false; openSaveSnapshotModal()"
+            >
+              ＋ 儲存此刻
+            </button>
+          </div>
+
+          <p v-if="snapshotsError" class="snap-error-banner">{{ snapshotsError }}</p>
+
+          <div class="snap-list-body">
+            <div v-if="snapshotsLoading && weatherSnapshots.length === 0" class="snap-empty">
+              載入快照紀錄中...
+            </div>
+            <div v-else-if="filteredSnapshots.length === 0" class="snap-empty">
+              {{ weatherSnapshots.length === 0 ? "尚未儲存過任何天氣快照，點擊右側相機按鈕即可封存此刻預報與氣象圖。" : "找不到符合關鍵字的快照。" }}
+            </div>
+            <div v-else class="snap-items-list">
+              <div
+                v-for="snap in filteredSnapshots"
+                :key="snap.id"
+                :class="['snap-item-card', { active: activeSnapshot?.id === snap.id }]"
+              >
+                <div class="snap-item-main">
+                  <div class="snap-item-top">
+                    <strong class="snap-item-title">{{ snap.title }}</strong>
+                  </div>
+                  <div class="snap-item-meta">
+                    <span>🕒 {{ snap.captured_at }}</span>
+                    <span v-if="snap.location_label">📍 {{ snap.location_label }}</span>
+                    <span v-if="snap.chart_count > 0">🖼️ {{ snap.chart_count }} 張氣象圖</span>
+                  </div>
+                  <div v-if="snap.note" class="snap-item-note">
+                    📝 {{ snap.note }}
+                  </div>
+                </div>
+                <div class="snap-item-actions">
+                  <button
+                    type="button"
+                    class="snap-btn-primary snap-btn-xs"
+                    :disabled="activeSnapshotLoading"
+                    @click="openSnapshotReplay(snap)"
+                  >
+                    檢視還原
+                  </button>
+                  <button
+                    type="button"
+                    class="snap-btn-danger snap-btn-xs"
+                    @click="deleteWeatherSnapshot(snap)"
+                  >
+                    刪除
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 底部深色浮動小提示（Toast） -->
+    <Transition name="wx-toast-fade">
+      <div v-if="wxToastMessage" class="wx-toast" role="status">
+        <span>{{ wxToastMessage }}</span>
+        <button type="button" class="wx-toast-close" @click="clearWxToast">✕</button>
+      </div>
+    </Transition>
+
+    <!-- 圖片放大 Lightbox（z-index 高於 topbar 1300） -->
+    <Teleport to="body">
+      <div v-if="lightboxUrl" class="wx-lightbox" @mousedown.self="closeLightbox">
+        <div class="wx-lightbox-card">
+          <div class="wx-lightbox-head">
+            <strong>{{ lightboxTitle }}</strong>
+            <button type="button" class="close-x-btn" @click="closeLightbox">✕</button>
+          </div>
+          <div class="wx-lightbox-body">
+            <img :src="lightboxUrl" :alt="lightboxTitle" class="wx-lightbox-img" />
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -3300,7 +4550,7 @@ onBeforeUnmount(() => {
   width: 100%;
   max-width: 1240px;
   margin: 0 auto;
-  padding: 24px 24px 48px;
+  padding: 24px 84px 48px 24px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -3479,6 +4729,12 @@ onBeforeUnmount(() => {
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
+.main-tab-btn:disabled {
+  opacity: 0.42;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
 /* 分頁一：全台氣象圖資 */
 .overview-panel {
   display: flex;
@@ -3504,7 +4760,7 @@ onBeforeUnmount(() => {
   transition: all 0.15s;
 }
 
-.cat-pill:hover {
+.cat-pill:hover:not(:disabled) {
   border-color: #0284c7;
   color: #0284c7;
 }
@@ -3513,6 +4769,14 @@ onBeforeUnmount(() => {
   background-color: #0f172a;
   border-color: #0f172a;
   color: #ffffff;
+}
+
+.cat-pill:disabled {
+  opacity: 0.4;
+  background-color: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
 }
 
 .map-viewer-card {
@@ -3556,6 +4820,32 @@ onBeforeUnmount(() => {
   border-color: #0284c7;
   color: #0369a1;
   font-weight: 700;
+}
+
+.sub-pill:disabled {
+  opacity: 0.4;
+  background-color: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.header-time-snap {
+  background-color: #eff6ff;
+  border-color: #bae6fd;
+  color: #0369a1;
+  font-weight: 700;
+}
+
+.snap-viewer-tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #0369a1;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .viewer-single-head {
@@ -5465,24 +6755,26 @@ onBeforeUnmount(() => {
 }
 
 .wx-lightbox-card {
-  width: 100%;
-  max-width: 980px;
-  max-height: calc(100vh - 36px);
+  width: min(1160px, calc(100vw - 32px));
+  height: calc(100vh - 36px);
+  height: calc(100dvh - 36px);
   background-color: #ffffff;
   border-radius: 14px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.35);
 }
 
 .wx-lightbox-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid #e2e8f0;
-  font-size: 0.92rem;
+  font-size: 0.94rem;
 }
 
 .close-x-btn {
@@ -5496,16 +6788,20 @@ onBeforeUnmount(() => {
 }
 
 .wx-lightbox-body {
-  padding: 12px;
-  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px;
   display: flex;
+  align-items: center;
   justify-content: center;
   background-color: #f8fafc;
+  overflow: hidden;
 }
 
 .wx-lightbox-img {
-  max-width: 100%;
-  height: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   display: block;
 }
 
@@ -5877,7 +7173,7 @@ onBeforeUnmount(() => {
   transition: all 0.14s ease;
 }
 
-.om-pill:hover {
+.om-pill:hover:not(:disabled) {
   background-color: #f1f5f9;
 }
 
@@ -5885,6 +7181,14 @@ onBeforeUnmount(() => {
   background-color: #0284c7;
   border-color: #0284c7;
   color: #ffffff;
+}
+
+.om-pill:disabled {
+  opacity: 0.4;
+  background-color: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
 }
 
 .om-compare-btn {
@@ -5900,11 +7204,19 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.om-compare-btn:hover,
+.om-compare-btn:hover:not(:disabled),
 .om-compare-btn.active {
   background-color: #0284c7;
   border-color: #0284c7;
   color: #ffffff;
+}
+
+.om-compare-btn:disabled {
+  opacity: 0.4;
+  background-color: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
 }
 
 .om-loading-tag {
@@ -6500,5 +7812,818 @@ onBeforeUnmount(() => {
 
 .page-title-row .page-title {
   margin: 0;
+}
+
+/* ===== 個人天氣快照：右側固定垂直功能列 ===== */
+.floating-toolbar {
+  position: fixed;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px;
+  background-color: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+.toolbar-divider {
+  width: 24px;
+  height: 1px;
+  background-color: #e2e8f0;
+  margin: 2px 0;
+}
+
+.toolbar-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background-color: #f8fafc;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease,
+    transform 0.12s ease;
+  box-sizing: border-box;
+}
+
+.toolbar-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.toolbar-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.toolbar-primary {
+  background-color: #0284c7;
+  color: #ffffff;
+}
+
+.toolbar-primary:hover:not(:disabled) {
+  background-color: #0369a1;
+}
+
+.toolbar-history {
+  background-color: #f1f5f9;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
+.toolbar-history:hover:not(:disabled) {
+  background-color: #e2e8f0;
+}
+
+.toolbar-back {
+  background-color: #fffbeb;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+.toolbar-back:hover:not(:disabled) {
+  background-color: #fef3c7;
+}
+
+.toolbar-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.toolbar-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background-color: #0284c7;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
+}
+
+.mobile-label {
+  display: none;
+}
+
+.toolbar-tooltip {
+  position: absolute;
+  right: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%) translateX(4px);
+  background-color: #0f172a;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 5px 10px;
+  border-radius: 8px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2);
+}
+
+.toolbar-btn:hover .toolbar-tooltip,
+.toolbar-btn:focus-visible .toolbar-tooltip {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
+/* ===== 歷史快照還原橫幅、圖庫與復盤筆記 ===== */
+.snap-replay-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.snap-replay-banner {
+  background: #eff6ff;
+  border: 1.5px solid #93c5fd;
+  border-radius: 12px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.snap-replay-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+
+.snap-replay-pill {
+  background: #0284c7;
+  color: #ffffff;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.snap-stage-chip {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.snap-replay-title {
+  color: #0f172a;
+  font-size: 0.94rem;
+}
+
+.snap-replay-time {
+  color: #475569;
+  font-size: 0.8rem;
+}
+
+.snap-exit-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #0284c7;
+  background: #ffffff;
+  color: #0369a1;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.snap-exit-btn:hover {
+  background: #f0f9ff;
+}
+
+.snap-charts-card,
+.snap-review-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.snap-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 0.86rem;
+  color: #334155;
+}
+
+.snap-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.snap-chart-item {
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.snap-chart-item:hover {
+  border-color: #0284c7;
+  transform: translateY(-1px);
+}
+
+.snap-chart-thumb {
+  width: 100%;
+  height: 115px;
+  object-fit: cover;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.snap-chart-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.snap-chart-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.snap-chart-issued {
+  font-size: 0.7rem;
+  color: #64748b;
+}
+
+.snap-review-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid #cbd5e1;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: #0f172a;
+  resize: vertical;
+  outline: none;
+}
+
+.snap-review-textarea:focus {
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12);
+}
+
+.snap-save-note-btn {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: none;
+  background: #0284c7;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.snap-save-note-btn:hover:not(:disabled) {
+  background: #0369a1;
+}
+
+.snap-save-note-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ===== 快照儲存 & 歷史列表彈窗 ===== */
+.snap-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2550;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.snap-modal-card {
+  width: 100%;
+  max-width: 760px;
+  max-height: 90vh;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  color: #0f172a;
+}
+
+.snap-list-modal {
+  max-width: 740px;
+}
+
+.snap-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.snap-modal-title {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 800;
+}
+
+.snap-modal-sub {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.snap-quota-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 0.82rem;
+  color: #334155;
+}
+
+.snap-link-btn {
+  border: none;
+  background: transparent;
+  color: #dc2626;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.snap-point-summary {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0c4a6e;
+  font-size: 0.81rem;
+  line-height: 1.5;
+}
+
+.snap-point-summary.muted {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #475569;
+}
+
+.snap-error-banner {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.82rem;
+}
+
+.snap-form-body,
+.snap-list-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 2px;
+}
+
+.snap-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.snap-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.snap-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+.snap-label-hint {
+  font-size: 0.74rem;
+  color: #64748b;
+}
+
+.snap-input,
+.snap-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid #cbd5e1;
+  font-size: 0.86rem;
+  color: #0f172a;
+  outline: none;
+}
+
+.snap-input:focus,
+.snap-textarea:focus {
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12);
+}
+
+.snap-chart-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.snap-mini-btn {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.snap-mini-btn:hover:not(:disabled) {
+  border-color: #0284c7;
+  color: #0369a1;
+  background: #f0f9ff;
+}
+
+.snap-chart-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.snap-chart-group {
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.snap-chart-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.snap-chart-group-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+.snap-group-toggle-btn {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0369a1;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.snap-group-toggle-btn:hover:not(:disabled) {
+  border-color: #0284c7;
+  background: #f0f9ff;
+}
+
+.snap-chart-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 6px;
+}
+
+.snap-chart-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  font-size: 0.8rem;
+  color: #334155;
+  cursor: pointer;
+}
+
+.snap-chart-check.checked {
+  background: #f0f9ff;
+  border-color: #0284c7;
+  color: #0369a1;
+  font-weight: 700;
+}
+
+.snap-chart-note {
+  margin: 4px 0 0;
+  font-size: 0.75rem;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.snap-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.snap-progress-text {
+  font-size: 0.78rem;
+  color: #0369a1;
+  font-weight: 600;
+}
+
+.snap-foot-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.snap-btn-primary,
+.snap-btn-outline,
+.snap-btn-danger {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.snap-btn-sm {
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.snap-btn-xs {
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.snap-btn-primary {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.snap-btn-primary:hover:not(:disabled) {
+  background: #0369a1;
+}
+
+.snap-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.snap-btn-outline {
+  background: #ffffff;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+.snap-btn-danger {
+  background: #ffffff;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.snap-btn-danger:hover {
+  background: #fef2f2;
+}
+
+.snap-list-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.snap-empty {
+  text-align: center;
+  padding: 28px 16px;
+  color: #64748b;
+  font-size: 0.86rem;
+}
+
+.snap-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.snap-item-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.snap-item-card.active {
+  background: #f0f9ff;
+  border-color: #0284c7;
+}
+
+.snap-item-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.snap-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.snap-item-title {
+  font-size: 0.9rem;
+  color: #0f172a;
+}
+
+.snap-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.76rem;
+  color: #64748b;
+}
+
+.snap-item-note {
+  font-size: 0.79rem;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 480px;
+}
+
+.snap-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 底部深色浮動小提示 */
+.wx-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2900;
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 10px 16px;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.28);
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.wx-toast-close {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.wx-toast-fade-enter-active,
+.wx-toast-fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.wx-toast-fade-enter-from,
+.wx-toast-fade-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 14px);
+}
+
+@media (max-width: 640px) {
+  .weather-page {
+    padding: 16px 12px 84px;
+  }
+  .floating-toolbar {
+    right: 8px;
+    left: 8px;
+    bottom: 8px;
+    top: auto;
+    transform: none;
+    flex-direction: row;
+    justify-content: center;
+    padding: 6px 8px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+    border-radius: 16px;
+    gap: 6px;
+  }
+  .toolbar-divider {
+    width: 1px;
+    height: 26px;
+    margin: 0 2px;
+  }
+  .toolbar-btn {
+    flex: 1;
+    max-width: 96px;
+    width: auto;
+    height: 44px;
+    padding: 4px 2px;
+    gap: 2px;
+    border-radius: 10px;
+  }
+  .toolbar-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .toolbar-badge {
+    top: -3px;
+    right: 4px;
+    min-width: 16px;
+    height: 16px;
+    font-size: 0.62rem;
+    line-height: 12px;
+  }
+  .mobile-label {
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .toolbar-tooltip {
+    display: none;
+  }
+  .wx-toast {
+    bottom: 72px;
+  }
+  .snap-item-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 </style>

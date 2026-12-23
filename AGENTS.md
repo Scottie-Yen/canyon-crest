@@ -59,7 +59,7 @@ canyon-crest/
 │   │   ├── TopoView.vue            # 溪降 TOPO 剖面圖產生器（雲端共享、JSON、圖卡匯出）
 │   │   ├── SunriverPlannerView.vue # 百岳上河行程規劃與時間試算（26 條路線、動態公式 Excel）
 │   │   ├── SegmentStatsView.vue    # 路段時間預測資料庫（眾包 GPX 任意兩點查詢＋多日行程規劃）
-│   │   ├── WeatherView.vue         # 氣象與水文整合查詢（全台圖資＋Windy 水氣＋定點 7 天／4 模型比對）
+│   │   ├── WeatherView.vue         # 氣象與水文整合查詢（全台圖資＋Windy 水氣＋定點 7 天／4 模型比對＋個人天氣快照復盤）
 │   │   ├── TechNotesView.vue       # 個人技術筆記（Markdown 圖文編輯＋自動目錄＋單篇三段權限與常用分享群組）
 │   │   ├── FeedbackView.vue        # 意見回報（三狀態、對話疊加、提案人按「已解決」結案）
 │   │   ├── ProfileView.vue         # 個人資料、登山安全聯絡資訊與大頭照（異動自動留存 Log）
@@ -148,7 +148,7 @@ canyon-crest/
 
 ### 4.3 全站統一互動元件與細節慣例
 1. **右側固定垂直置中功能列（`.floating-toolbar`）**：
-   - 凡屬規劃／工作台型頁面（`GpxWorkbenchView`、`TopoView`、`SunriverPlannerView`、`SegmentStatsView`、`TechNotesView`），雲端存取、本機 JSON 匯入／匯出、複製文字、匯出 Excel／GPX／ZIP／MD 與筆記管理等主要操作統一收斂在右側固定垂直置中圖示列（桌機左側浮現深色 tooltip；手機 `<= 640px` 自動轉為底部橫排工具列）。
+   - 凡屬規劃／工作台型頁面（`GpxWorkbenchView`、`TopoView`、`SunriverPlannerView`、`SegmentStatsView`、`TechNotesView`、`WeatherView`），雲端存取、本機 JSON 匯入／匯出、複製文字、匯出 Excel／GPX／ZIP／MD、天氣快照與筆記管理等主要操作統一收斂在右側固定垂直置中圖示列（桌機左側浮現深色 tooltip；手機 `<= 640px` 自動轉為底部橫排工具列）。
 2. **底部深色浮動小提示（Toast）**：
    - 操作成功提示（儲存、加入行程、送出回報、結案等）優先使用畫面底部中央深色浮動小提示（`background: #0f172a`、3.5 秒自動消失、附 `✕` 關閉按鈕，必要時附「查看 ↓」捲動按鈕），**不要在表單內塞靜態佔位的綠色長條框**。
 3. **彈跳視窗（Modal）遮罩事件**：

@@ -353,46 +353,77 @@
                   <option value="右岸">右岸</option>
                 </select>
               </label>
+            </div>
 
-              <template v-else>
-                <label class="field-item">
-                  <span class="field-label">固定點類型</span>
+            <!-- 多岸別固定點清單（高繞不顯示，支援左岸／中間／右岸各自獨立設定） -->
+            <div v-if="item.shape !== 'bypass'" class="anchors-box">
+              <div class="anchors-box-header">
+                <span class="field-label">固定點設定（面朝下游，可新增左／中／右岸各別固定點）</span>
+                <button
+                  type="button"
+                  class="btn-add-anchor"
+                  @click="addWaterfallAnchor(item)"
+                >
+                  ＋ 新增固定點
+                </button>
+              </div>
+
+              <div v-if="item.anchors.length === 0" class="anchors-empty-hint">
+                目前設為「無固定點」，點擊右上角「＋ 新增固定點」即可加入。
+              </div>
+
+              <div v-else class="anchors-list">
+                <div
+                  v-for="(anc, aIdx) in item.anchors"
+                  :key="item.id + '-anc-' + aIdx"
+                  class="anchor-row"
+                >
                   <select
-                    v-model="item.anchorCategory"
-                    class="select-input"
-                    @change="handleAnchorCategoryChange(item)"
+                    v-model="anc.side"
+                    class="select-input anchor-select"
+                    aria-label="固定點岸別"
+                    @change="syncLegacyAnchorFields(item)"
+                  >
+                    <option value="左岸">左岸</option>
+                    <option value="中間">中間</option>
+                    <option value="右岸">右岸</option>
+                  </select>
+
+                  <select
+                    v-model="anc.category"
+                    class="select-input anchor-select"
+                    aria-label="固定點類型"
+                    @change="handleSingleAnchorCategoryChange(item, anc)"
                   >
                     <option value="artificial">人工固定點</option>
                     <option value="natural">天然固定點</option>
-                    <option value="none">無</option>
                   </select>
-                </label>
 
-                <label v-if="item.anchorCategory !== 'none'" class="field-item">
-                  <span class="field-label">固定點岸別（面朝下游）</span>
-                  <select v-model="item.anchorSide" class="select-input">
-                    <option value="左岸">左岸</option>
-                    <option value="右岸">右岸</option>
-                    <option value="中間">中間</option>
-                  </select>
-                </label>
-
-                <!-- 動態欄位：人工顯示單點／雙點，天然顯示繞樹／繩環，無則隱藏 -->
-                <label v-if="item.anchorCategory !== 'none'" class="field-item">
-                  <span class="field-label">
-                    {{ item.anchorCategory === 'natural' ? '架設方式' : '點位數量' }}
-                  </span>
-                  <select v-model="item.anchorDetail" class="select-input">
+                  <select
+                    v-model="anc.detail"
+                    class="select-input anchor-select"
+                    :aria-label="anc.category === 'natural' ? '架設方式' : '點位數量'"
+                    @change="syncLegacyAnchorFields(item)"
+                  >
                     <option
-                      v-for="opt in getAnchorDetailOptions(item.anchorCategory)"
+                      v-for="opt in getAnchorDetailOptions(anc.category)"
                       :key="opt"
                       :value="opt"
                     >
                       {{ opt }}
                     </option>
                   </select>
-                </label>
-              </template>
+
+                  <button
+                    type="button"
+                    class="btn-remove-anchor"
+                    title="移除此固定點"
+                    @click="removeWaterfallAnchor(item, aIdx)"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
             </div>
 
             <template v-if="item.shape !== 'bypass'">
@@ -1074,10 +1105,54 @@ function createSegmentNode(overrides = {}) {
 }
 
 /**
- * 建立一筆「瀑布」節點物件（可獨立隱藏）
+ * 清理單筆固定點物件，確保岸別／類型／細項皆有效
+ */
+function sanitizeAnchorItem(raw) {
+  const side = ['左岸', '中間', '右岸'].includes(raw?.side) ? raw.side : '左岸'
+  const category = raw?.category === 'natural' ? 'natural' : 'artificial'
+  const allowed = getAnchorDetailOptions(category)
+  const detail = allowed.includes(raw?.detail) ? raw.detail : allowed[0]
+  return { side, category, detail }
+}
+
+/**
+ * 同步第一筆固定點至舊欄位（anchorSide / anchorCategory / anchorDetail），維持 100% 向下相容
+ */
+function syncLegacyAnchorFields(wf) {
+  const list = Array.isArray(wf?.anchors) ? wf.anchors : []
+  if (list.length === 0) {
+    wf.anchorCategory = 'none'
+    wf.anchorDetail = ''
+    wf.anchorSide = wf.anchorSide || '左岸'
+  } else {
+    wf.anchorSide = list[0].side
+    wf.anchorCategory = list[0].category
+    wf.anchorDetail = list[0].detail
+  }
+}
+
+/**
+ * 建立一筆「瀑布」節點物件（支援多岸別固定點，可獨立隱藏）
  */
 function createWaterfallNode(height = 15, overrides = {}) {
-  return {
+  const fallbackCategory = overrides.anchorCategory || 'artificial'
+  const fallbackSide = ['左岸', '中間', '右岸'].includes(overrides.anchorSide)
+    ? overrides.anchorSide
+    : '左岸'
+  const fallbackDetail =
+    fallbackCategory === 'none'
+      ? ''
+      : overrides.anchorDetail || (fallbackCategory === 'natural' ? '繞樹' : '雙點')
+
+  const anchors = Array.isArray(overrides.anchors)
+    ? overrides.anchors
+        .filter((a) => a && a.category !== 'none')
+        .map((a) => sanitizeAnchorItem(a))
+    : fallbackCategory === 'none'
+      ? []
+      : [sanitizeAnchorItem({ side: fallbackSide, category: fallbackCategory, detail: fallbackDetail })]
+
+  const node = {
     id: generateNodeId('wf'),
     type: 'waterfall',
     hidden: false,
@@ -1085,15 +1160,19 @@ function createWaterfallNode(height = 15, overrides = {}) {
     height,
     shape: 'vertical',
     bypassSide: '左岸',
-    anchorSide: '左岸',
-    anchorCategory: 'artificial',
-    anchorDetail: '雙點',
+    anchorSide: fallbackSide,
+    anchorCategory: fallbackCategory,
+    anchorDetail: fallbackDetail,
+    anchors,
     techTags: ['垂降'],
     baseWaterDepth: 'dry',
     baseHazards: [],
     note: '',
     ...overrides,
+    anchors,
   }
+  syncLegacyAnchorFields(node)
+  return node
 }
 
 // ===== 頁面核心響應式狀態 =====
@@ -1363,17 +1442,51 @@ function getAnchorDetailOptions(category) {
 }
 
 /**
- * 切換固定點類型時自動重設對應的細項欄位
+ * 切換單一固定點類型時自動重設對應細項並同步舊欄位
  */
-function handleAnchorCategoryChange(wf) {
-  if (wf.anchorCategory === 'none') {
-    wf.anchorDetail = ''
-    return
+function handleSingleAnchorCategoryChange(wf, anc) {
+  const options = getAnchorDetailOptions(anc.category)
+  if (!options.includes(anc.detail)) {
+    anc.detail = options[0]
   }
-  const options = getAnchorDetailOptions(wf.anchorCategory)
-  if (!options.includes(wf.anchorDetail)) {
-    wf.anchorDetail = options[0]
+  syncLegacyAnchorFields(wf)
+}
+
+/**
+ * 為同一座瀑布新增一組固定點（自動優先帶入尚未設定的岸別：左岸 → 右岸 → 中間）
+ */
+function addWaterfallAnchor(wf) {
+  if (!Array.isArray(wf.anchors)) {
+    wf.anchors = []
   }
+  const usedSides = new Set(wf.anchors.map((a) => a.side))
+  const nextSide = ['左岸', '右岸', '中間'].find((s) => !usedSides.has(s)) || '左岸'
+  wf.anchors.push({
+    side: nextSide,
+    category: 'artificial',
+    detail: '雙點',
+  })
+  syncLegacyAnchorFields(wf)
+}
+
+/**
+ * 移除指定索引的固定點（全部移除即表示無固定點）
+ */
+function removeWaterfallAnchor(wf, idx) {
+  if (!Array.isArray(wf.anchors)) return
+  wf.anchors.splice(idx, 1)
+  syncLegacyAnchorFields(wf)
+}
+
+/**
+ * 格式化單筆固定點摘要文字
+ */
+function formatSingleAnchorLabel(anc, includeSeparator = true) {
+  const detailText =
+    anc.category === 'natural'
+      ? `天然(${anc.detail || '繞樹'})`
+      : `人工${anc.detail || '雙點'}`
+  return includeSeparator ? `${anc.side}・${detailText}` : `${anc.side} ${detailText}`
 }
 
 /**
@@ -1397,17 +1510,18 @@ function toggleArrayItem(arr, value) {
 }
 
 /**
- * 產生瀑布收合列上的簡短摘要（固定點 ＋ 瀑底危險）
+ * 產生瀑布收合列上的簡短摘要（支援多岸別固定點 ＋ 瀑底危險）
  */
 function summarizeWaterfall(wf) {
   if (wf.shape === 'bypass') {
     return `高繞（${wf.bypassSide === '右岸' ? '右岸' : '左岸'}）`
   }
+  const list = Array.isArray(wf.anchors) ? wf.anchors : []
   let anchorSummary = '無固定點'
-  if (wf.anchorCategory === 'artificial') {
-    anchorSummary = `${wf.anchorSide}・人工${wf.anchorDetail || '雙點'}`
-  } else if (wf.anchorCategory === 'natural') {
-    anchorSummary = `${wf.anchorSide}・天然(${wf.anchorDetail || '繞樹'})`
+  if (list.length === 1) {
+    anchorSummary = formatSingleAnchorLabel(list[0], true)
+  } else if (list.length > 1) {
+    anchorSummary = list.map((a) => formatSingleAnchorLabel(a, false)).join(' ／ ')
   }
   const hazardText = wf.baseHazards.length > 0 ? ` ｜ ⚠ ${wf.baseHazards.join('、')}` : ''
   return `${anchorSummary}${hazardText}`
@@ -1473,10 +1587,11 @@ function normalizeSegment(raw) {
 }
 
 /**
- * 整理匯入的瀑布物件，確保固定點動態細項與水深符合新版規格
+ * 整理匯入的瀑布物件，確保多岸別固定點動態細項與水深符合新版規格（100% 向下相容舊資料）
  */
 function normalizeWaterfall(raw) {
   const category = raw?.anchorCategory || 'artificial'
+  const fallbackSide = ['左岸', '中間', '右岸'].includes(raw?.anchorSide) ? raw.anchorSide : '左岸'
   const fallbackDetail = category === 'natural' ? '繞樹' : '雙點'
   const detail =
     category === 'none'
@@ -1485,6 +1600,14 @@ function normalizeWaterfall(raw) {
         (category === 'artificial' && ['單點', '雙點'].includes(raw?.anchorCount)
           ? raw.anchorCount
           : fallbackDetail)
+
+  const anchors = Array.isArray(raw?.anchors)
+    ? raw.anchors
+        .filter((a) => a && a.category !== 'none')
+        .map((a) => sanitizeAnchorItem(a))
+    : category === 'none'
+      ? []
+      : [sanitizeAnchorItem({ side: fallbackSide, category, detail })]
 
   const wasTraverseShape = raw?.shape === 'traverse'
   const rawTechTags = Array.isArray(raw?.techTags) ? [...raw.techTags] : ['垂降']
@@ -1500,8 +1623,10 @@ function normalizeWaterfall(raw) {
     expanded: false,
     hidden: Boolean(raw?.hidden),
     bypassSide: raw?.bypassSide === '右岸' ? '右岸' : '左岸',
+    anchorSide: fallbackSide,
     anchorCategory: category,
     anchorDetail: detail,
+    anchors,
     techTags: rawTechTags,
     baseHazards: raw?.shape === 'bypass' ? [] : Array.isArray(raw?.baseHazards) ? raw.baseHazards : [],
     baseWaterDepth:
@@ -2836,5 +2961,85 @@ onBeforeUnmount(() => {
     font-size: 0.82rem;
     padding: 9px 13px;
   }
+}
+
+/* 多岸別固定點清單 */
+.anchors-box {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.anchors-box-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-add-anchor {
+  background-color: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-add-anchor:hover {
+  background-color: #e0f2fe;
+  border-color: #7dd3fc;
+}
+
+.anchors-empty-hint {
+  font-size: 0.82rem;
+  color: #64748b;
+  padding: 4px 2px;
+}
+
+.anchors-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.anchor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.anchor-select {
+  min-width: 108px;
+}
+
+.btn-remove-anchor {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid #fecaca;
+  background-color: #ffffff;
+  color: #dc2626;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.btn-remove-anchor:hover {
+  background-color: #fef2f2;
+  border-color: #f87171;
 }
 </style>

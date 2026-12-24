@@ -820,58 +820,64 @@
                 />
               </g>
 
-              <!-- 崖頂固定點圖示（高繞不繪製固定點） -->
+              <!-- 崖頂固定點圖示（高繞不繪製固定點；多組固定點自動並排呈現） -->
               <g v-if="!wf.isBypass" :transform="`translate(${wf.anchorX}, ${wf.anchorY})`">
-                <!-- 天然・繞樹：小綠樹 -->
-                <g v-if="wf.anchorIcon === 'tree'">
-                  <rect x="-2" y="-11" width="4" height="11" rx="1" fill="#78350f" />
-                  <circle cx="0" cy="-16" r="7" fill="#4d7c0f" />
-                  <circle cx="-4" cy="-13" r="4.8" fill="#65a30d" />
-                  <circle cx="4" cy="-13" r="4.8" fill="#84cc16" />
-                </g>
+                <g
+                  v-for="(ancIcon, aiIdx) in wf.anchorIcons"
+                  :key="'ai-' + pIdx + '-' + wf.uid + '-' + aiIdx"
+                  :transform="`translate(${ancIcon.dx}, 0)`"
+                >
+                  <!-- 天然・繞樹／繩環：小綠樹 -->
+                  <g v-if="ancIcon.kind === 'tree'">
+                    <rect x="-2" y="-11" width="4" height="11" rx="1" fill="#78350f" />
+                    <circle cx="0" cy="-16" r="7" fill="#4d7c0f" />
+                    <circle cx="-4" cy="-13" r="4.8" fill="#65a30d" />
+                    <circle cx="4" cy="-13" r="4.8" fill="#84cc16" />
+                  </g>
 
-                <!-- 人工・雙點：兩個分開的螺栓圓環（與單點同造型） -->
-                <g v-else-if="wf.anchorIcon === 'double-bolt'">
+                  <!-- 人工・雙點：兩個分開的螺栓圓環（與單點同造型） -->
+                  <g v-else-if="ancIcon.kind === 'double-bolt'">
+                    <circle
+                      cx="-5.5"
+                      cy="-7"
+                      r="3.6"
+                      fill="#ffffff"
+                      stroke="#0284c7"
+                      stroke-width="1.8"
+                    />
+                    <circle cx="-5.5" cy="-7" r="1.2" fill="#0284c7" />
+                    <circle
+                      cx="5.5"
+                      cy="-7"
+                      r="3.6"
+                      fill="#ffffff"
+                      stroke="#0284c7"
+                      stroke-width="1.8"
+                    />
+                    <circle cx="5.5" cy="-7" r="1.2" fill="#0284c7" />
+                  </g>
+
+                  <!-- 人工・單點：單圓環 -->
+                  <g v-else-if="ancIcon.kind === 'single-bolt'">
+                    <circle cx="0" cy="-7" r="4.2" fill="#ffffff" stroke="#0284c7" stroke-width="2" />
+                    <circle cx="0" cy="-7" r="1.4" fill="#0284c7" />
+                  </g>
+
+                  <!-- 無固定點：淡灰虛線圓 -->
                   <circle
-                    cx="-5.5"
-                    cy="-7"
-                    r="3.6"
+                    v-else
+                    cx="0"
+                    cy="-6"
+                    r="4"
                     fill="#ffffff"
-                    stroke="#0284c7"
-                    stroke-width="1.8"
+                    stroke="#94a3b8"
+                    stroke-width="1.6"
+                    stroke-dasharray="2 2"
                   />
-                  <circle cx="-5.5" cy="-7" r="1.2" fill="#0284c7" />
-                  <circle
-                    cx="5.5"
-                    cy="-7"
-                    r="3.6"
-                    fill="#ffffff"
-                    stroke="#0284c7"
-                    stroke-width="1.8"
-                  />
-                  <circle cx="5.5" cy="-7" r="1.2" fill="#0284c7" />
                 </g>
-
-                <!-- 人工・單點：單圓環 -->
-                <g v-else-if="wf.anchorIcon === 'single-bolt'">
-                  <circle cx="0" cy="-7" r="4.2" fill="#ffffff" stroke="#0284c7" stroke-width="2" />
-                  <circle cx="0" cy="-7" r="1.4" fill="#0284c7" />
-                </g>
-
-                <!-- 無固定點：淡灰虛線圓 -->
-                <circle
-                  v-else
-                  cx="0"
-                  cy="-6"
-                  r="4"
-                  fill="#ffffff"
-                  stroke="#94a3b8"
-                  stroke-width="1.6"
-                  stroke-dasharray="2 2"
-                />
               </g>
 
-              <!-- 瀑布右上極簡資訊列 -->
+              <!-- 瀑布右上極簡資訊列（支援單組與多岸別固定點分行標示） -->
               <g :transform="`translate(${wf.infoX}, ${wf.infoY})`">
                 <text
                   x="0"
@@ -901,31 +907,56 @@
                   </tspan>
                 </text>
 
+                <!-- 單組固定點／無固定點／高繞：沿用極簡單行排版 -->
                 <text
+                  v-if="wf.anchorLines.length <= 1"
                   x="0"
                   y="17"
                   :text-anchor="wf.infoAnchor"
-                  :fill="
-                    wf.isBypass || wf.anchorCategory === 'natural'
-                      ? '#15803d'
-                      : wf.anchorCategory === 'artificial'
-                        ? '#0369a1'
-                        : '#64748b'
-                  "
+                  :fill="wf.anchorLines[0]?.fill || '#64748b'"
                   font-size="11"
                   font-weight="700"
                   font-family="sans-serif"
                 >
-                  {{ wf.anchorSubText }}
+                  {{ wf.anchorLines[0]?.text || wf.anchorSubText }}
                   <tspan v-if="wf.techText" fill="#7c3aed" font-weight="600">
                     {{ wf.techText }}
                   </tspan>
                 </text>
 
+                <!-- 多岸別固定點：各岸別依序分列，人工藍色／天然綠色一目了然 -->
+                <template v-else>
+                  <text
+                    v-for="(aLine, alIdx) in wf.anchorLines"
+                    :key="'al-' + pIdx + '-' + wf.uid + '-' + alIdx"
+                    x="0"
+                    :y="17 + alIdx * 15"
+                    :text-anchor="wf.infoAnchor"
+                    :fill="aLine.fill"
+                    font-size="11"
+                    font-weight="700"
+                    font-family="sans-serif"
+                  >
+                    {{ aLine.text }}
+                  </text>
+                  <text
+                    v-if="wf.techText"
+                    x="0"
+                    :y="17 + wf.anchorLines.length * 15"
+                    :text-anchor="wf.infoAnchor"
+                    fill="#7c3aed"
+                    font-size="11"
+                    font-weight="600"
+                    font-family="sans-serif"
+                  >
+                    {{ wf.techText }}
+                  </text>
+                </template>
+
                 <text
                   v-if="wf.note"
                   x="0"
-                  y="33"
+                  :y="wf.noteY"
                   :text-anchor="wf.infoAnchor"
                   fill="#475569"
                   font-size="10.5"
@@ -1170,23 +1201,68 @@ function getSegmentWidthPx(lengthLevel) {
 }
 
 /**
- * 根據固定點設定回傳崖頂要繪製的向量圖示種類
+ * 取得瀑布有效固定點清單（優先讀取新版 anchors，向下相容舊版單組欄位）
  */
-function resolveAnchorIcon(wf) {
-  if (wf.anchorCategory === 'none') return 'none'
-  if (wf.anchorCategory === 'natural') return 'tree'
-  return wf.anchorDetail === '單點' ? 'single-bolt' : 'double-bolt'
+function getEffectiveAnchors(wf) {
+  if (Array.isArray(wf?.anchors)) {
+    return wf.anchors
+      .filter((a) => a && a.category !== 'none')
+      .map((a) => ({
+        side: ['左岸', '中間', '右岸'].includes(a.side) ? a.side : '左岸',
+        category: a.category === 'natural' ? 'natural' : 'artificial',
+        detail: a.detail || (a.category === 'natural' ? '繞樹' : '雙點'),
+      }))
+  }
+  if (wf?.anchorCategory === 'none') return []
+  return [
+    {
+      side: ['左岸', '中間', '右岸'].includes(wf?.anchorSide) ? wf.anchorSide : '左岸',
+      category: wf?.anchorCategory === 'natural' ? 'natural' : 'artificial',
+      detail: wf?.anchorDetail || (wf?.anchorCategory === 'natural' ? '繞樹' : '雙點'),
+    },
+  ]
 }
 
 /**
- * 組合瀑布簡潔固定點文字（岸別已在第一行括弧標示，這裡不重複）
+ * 根據單筆固定點回傳向量圖示種類
  */
-function formatAnchorSubText(wf) {
-  if (wf.anchorCategory === 'none') return '無固定點'
-  if (wf.anchorCategory === 'natural') {
-    return `天然·${wf.anchorDetail || '繞樹'}`
+function resolveSingleAnchorIconKind(anc) {
+  if (!anc || anc.category === 'none') return 'none'
+  if (anc.category === 'natural') return 'tree'
+  return anc.detail === '單點' ? 'single-bolt' : 'double-bolt'
+}
+
+/**
+ * 依固定點清單產生崖頂向量圖示配置（單組置中；多組去重後緊湊並排）
+ */
+function buildAnchorIcons(anchors) {
+  if (!anchors || anchors.length === 0) {
+    return [{ kind: 'none', dx: 0 }]
   }
-  return `人工${wf.anchorDetail || '雙點'}`
+  const uniqueKinds = []
+  anchors.forEach((a) => {
+    const kind = resolveSingleAnchorIconKind(a)
+    if (!uniqueKinds.includes(kind)) uniqueKinds.push(kind)
+  })
+  if (uniqueKinds.length === 1) {
+    return [{ kind: uniqueKinds[0], dx: 0 }]
+  }
+  const step = 17
+  return uniqueKinds.slice(0, 3).map((kind, idx) => ({
+    kind,
+    dx: -(uniqueKinds.slice(0, 3).length - 1 - idx) * step,
+  }))
+}
+
+/**
+ * 格式化單筆固定點文字（不含岸別）
+ */
+function formatAnchorCoreText(anc) {
+  if (!anc || anc.category === 'none') return '無固定點'
+  if (anc.category === 'natural') {
+    return `天然·${anc.detail || '繞樹'}`
+  }
+  return `人工${anc.detail || '雙點'}`
 }
 
 /**
@@ -1740,34 +1816,82 @@ const pages = computed(() => {
 
     const showRappelLine = !isBypass && (item.techTags || []).includes('垂降')
     const bypassSideLabel = item.bypassSide === '右岸' ? '右岸' : '左岸'
+    const effectiveAnchors = isBypass ? [] : getEffectiveAnchors(item)
+    const uniqueSideShorts = []
+    effectiveAnchors.forEach((a) => {
+      const s = SIDE_SHORT_MAP[a.side]
+      if (s && !uniqueSideShorts.includes(s)) uniqueSideShorts.push(s)
+    })
     const sideShort = isBypass
       ? SIDE_SHORT_MAP[bypassSideLabel]
-      : item.anchorCategory === 'none'
-        ? ''
-        : SIDE_SHORT_MAP[item.anchorSide] || ''
+      : uniqueSideShorts.join('/')
     const shapeLabel = SHAPE_LABEL_MAP[item.shape] || ''
-    const anchorSubText = isBypass ? `高繞（${bypassSideLabel}）` : formatAnchorSubText(item)
+
+    const anchorLines = isBypass
+      ? [{ text: `高繞（${bypassSideLabel}）`, fill: '#15803d' }]
+      : effectiveAnchors.length === 0
+        ? [{ text: '無固定點', fill: '#64748b' }]
+        : effectiveAnchors.length === 1
+          ? [
+              {
+                text: formatAnchorCoreText(effectiveAnchors[0]),
+                fill: effectiveAnchors[0].category === 'natural' ? '#15803d' : '#0369a1',
+              },
+            ]
+          : effectiveAnchors.map((a) => ({
+              text: `${a.side} ${formatAnchorCoreText(a)}`,
+              fill: a.category === 'natural' ? '#15803d' : '#0369a1',
+            }))
+
+    const anchorSubText = anchorLines.map((l) => l.text).join(' ｜ ')
     const displayTechTags = isBypass
       ? []
       : (item.techTags || []).filter((t) => !(isRelay && t === '中繼站') && !(isTraverse && t === '橫移'))
     const techText = displayTechTags.join(' / ')
     const anchorX = dropStartX + (isTraverse ? 6 : 10)
+    const anchorIcons = isBypass ? [] : buildAnchorIcons(effectiveAnchors)
+
+    // 計算資訊列總行數與高度（單組固定點維持精簡 2~3 行；多岸別依岸別分列）
+    const isMultiAnchor = anchorLines.length > 1
+    const noteY = isMultiAnchor
+      ? 17 + (anchorLines.length + (techText ? 1 : 0)) * 15 + 1
+      : 33
+    const lastLineOffsetY = isMultiAnchor
+      ? item.note
+        ? noteY
+        : techText
+          ? 17 + anchorLines.length * 15
+          : 17 + (anchorLines.length - 1) * 15
+      : item.note
+        ? 33
+        : 17
+    const infoBlockHeight = lastLineOffsetY + 18
 
     // 動態計算瀑布資訊列位置：靠近右邊界時自動微調或改置於固定點上方靠右對齊，避免裁切
     const line1W =
       estimateVisualTextWidth(`${wfTitle} · ${heightMeters}m`, 14) +
       (sideShort ? estimateVisualTextWidth(` (${sideShort})`, 12.5) : 0) +
       (shapeLabel ? estimateVisualTextWidth(` ${shapeLabel}`, 11) : 0)
-    const line2W =
-      estimateVisualTextWidth(anchorSubText, 11) +
-      (techText ? estimateVisualTextWidth(` ${techText}`, 11) : 0)
+    const anchorMaxW = isMultiAnchor
+      ? Math.max(
+          ...anchorLines.map((l) => estimateVisualTextWidth(l.text, 11)),
+          techText ? estimateVisualTextWidth(techText, 11) : 0,
+        )
+      : estimateVisualTextWidth(anchorLines[0]?.text || '', 11) +
+        (techText ? estimateVisualTextWidth(` ${techText}`, 11) : 0)
     const line3W = estimateVisualTextWidth(item.note, 10.5)
-    const estInfoW = Math.max(line1W, line2W, line3W, 76)
+    const estInfoW = Math.max(line1W, anchorMaxW, line3W, 76)
 
     const rightMarginLimit = cfg.pageWidth - 14
-    let infoX = dropStartX + Math.max(30, dropWallDx * 0.58) + (isBypass ? 14 : 8)
+    let infoX = dropStartX + Math.max(34, dropWallDx * 0.58) + (isBypass ? 14 : 8)
     let infoY = lipY + 4
     let infoAnchor = 'start'
+
+    // 多岸別固定點或低落差瀑布若文字底部會碰到瀑底溪床線，自動上移保留清晰間距
+    const maxSafeInfoY = dropEndY - 12 - lastLineOffsetY
+    if (infoY > maxSafeInfoY) {
+      infoY = maxSafeInfoY
+    }
 
     if (infoX + estInfoW > rightMarginLimit) {
       const shiftedX = rightMarginLimit - estInfoW
@@ -1776,12 +1900,14 @@ const pages = computed(() => {
       } else {
         infoAnchor = 'end'
         infoX = rightMarginLimit
-        infoY = lipY - (item.note ? 60 : 44)
+        infoY = lipY - infoBlockHeight - 10
       }
     }
 
     const wfTopY = Math.min(lipY - (isBypass ? 30 : 26), infoY - 16)
     if (wfTopY < current.minTopY) current.minTopY = wfTopY
+    const infoBottomY = infoY + infoBlockHeight + 6
+    if (infoBottomY > current.maxBottomY) current.maxBottomY = infoBottomY
 
     const maxBaseHazardHalfW = baseHazards.reduce((m, hz) => Math.max(m, hz.width / 2), 28)
     const safeBaseCenterX = Math.min(
@@ -1802,14 +1928,16 @@ const pages = computed(() => {
       wallDecors,
       soilAccentPath,
       sWaterPath,
-      anchorCategory: item.anchorCategory,
-      anchorIcon: resolveAnchorIcon(item),
+      anchorCategory: effectiveAnchors[0]?.category || 'none',
+      anchorIcons,
       anchorX,
       anchorY: lipY,
       sideShort,
       anchorSubText,
+      anchorLines,
       techText,
       note: item.note,
+      noteY,
       showRappelLine,
       rappelPath,
       rappelEndX: rEndX,

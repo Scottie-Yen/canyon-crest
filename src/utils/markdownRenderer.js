@@ -444,9 +444,59 @@ export function renderSafeMarkdown(markdownText, options = {}) {
           }
         }
       }
-      const bodyHtml = quoteLines.map((q) => renderInline(q, ctx)).join("<br />");
+      // 支援重點區塊內包含多層編號清單、項目符號、核取方塊與一般縮排文字
+      const quoteInnerBlocks = [];
+      let qi = 0;
+      while (qi < quoteLines.length) {
+        const ql = quoteLines[qi];
+        if (!ql.trim()) {
+          qi += 1;
+          continue;
+        }
+        if (parseListLine(ql)) {
+          const qItems = [];
+          while (qi < quoteLines.length) {
+            const parsed = parseListLine(quoteLines[qi]);
+            if (!parsed) break;
+            qItems.push(parsed);
+            qi += 1;
+          }
+          const qListHtml = qItems
+            .map((it) => {
+              const doneCls = it.kind === "check" && it.checked ? " is-done" : "";
+              const cls = `md-list-row depth-${Math.min(5, it.depth)} is-${it.kind}${doneCls}`;
+              const styleAttr = buildIndentStyleAttr(it.depth);
+              let markerHtml = "";
+              if (it.kind === "check") {
+                markerHtml = `<span class="md-li-check${it.checked ? " checked" : ""}">${it.marker}</span>`;
+              } else if (it.kind === "ol") {
+                markerHtml = `<span class="md-li-num">${escapeHtml(it.marker)}</span>`;
+              } else {
+                markerHtml = `<span class="md-li-dot">${it.marker}</span>`;
+              }
+              return `<div class="${cls}"${styleAttr}>${markerHtml}<span class="md-li-body">${renderInline(it.text, ctx)}</span></div>`;
+            })
+            .join("");
+          quoteInnerBlocks.push(`<div class="md-list md-quote-list">${qListHtml}</div>`);
+          continue;
+        }
+        const qTextLines = [];
+        while (qi < quoteLines.length && quoteLines[qi].trim() && !parseListLine(quoteLines[qi])) {
+          const qIndent = getIndentDepth((quoteLines[qi].match(/^(\s*)/) || ["", ""])[1]);
+          const qStyle = buildIndentStyleAttr(qIndent);
+          qTextLines.push(
+            qStyle
+              ? `<div${qStyle}>${renderInline(quoteLines[qi].trim(), ctx)}</div>`
+              : `<div>${renderInline(quoteLines[qi].trim(), ctx)}</div>`
+          );
+          qi += 1;
+        }
+        if (qTextLines.length > 0) {
+          quoteInnerBlocks.push(`<div class="md-quote-text">${qTextLines.join("")}</div>`);
+        }
+      }
       blocks.push(
-        `<blockquote class="md-quote md-quote-${tone}">${bodyHtml}</blockquote>`
+        `<blockquote class="md-quote md-quote-${tone}">${quoteInnerBlocks.join("")}</blockquote>`
       );
       continue;
     }

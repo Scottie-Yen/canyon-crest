@@ -181,6 +181,84 @@ const tagDropdownOpen = ref(false);
 const tagActiveIndex = ref(-1);
 const MAX_TAG_SUGGESTIONS = 8;
 
+// ===== Markdown 編輯器復原／重做歷史（支援 Ctrl+Z / Ctrl+Y / 工具列與圖片縮放還原） =====
+const MAX_EDITOR_HISTORY = 120;
+const editorHistory = ref([]);
+const editorHistoryIndex = ref(-1);
+let isApplyingHistory = false;
+let pendingTypingInput = false;
+let lastTypedSnapshotAt = 0;
+
+const canUndo = computed(() => editorHistoryIndex.value > 0);
+const canRedo = computed(
+  () =>
+    editorHistoryIndex.value >= 0 &&
+    editorHistoryIndex.value < editorHistory.value.length - 1
+);
+
+function captureEditorSelection() {
+  const el = textareaRef.value;
+  if (!el) {
+    const len = editor.content_md.length;
+    return { selStart: len, selEnd: len };
+  }
+  return {
+    selStart: el.selectionStart ?? editor.content_md.length,
+    selEnd: el.selectionEnd ?? editor.content_md.length
+  };
+}
+
+function resetEditorHistory() {
+  const { selStart, selEnd } = captureEditorSelection();
+  editorHistory.value = [
+    { content: editor.content_md, selStart, selEnd }
+  ];
+  editorHistoryIndex.value = 0;
+  pendingTypingInput = false;
+  lastTypedSnapshotAt = 0;
+}
+
+function handleTextareaBeforeInput(event) {
+  const t = event?.inputType || "";
+  pendingTypingInput =
+    t === "insertText" ||
+    t === "deleteContentBackward" ||
+    t === "deleteContentForward";
+}
+
+function applyHistoryEntry(targetIdx) {
+  const entry = editorHistory.value[targetIdx];
+  if (!entry) return;
+  isApplyingHistory = true;
+  try {
+    editorHistoryIndex.value = targetIdx;
+    editor.content_md = entry.content;
+  } finally {
+    isApplyingHistory = false;
+  }
+  lastTypedSnapshotAt = 0;
+  nextTick(() => {
+    const el = textareaRef.value;
+    if (el) {
+      const len = editor.content_md.length;
+      const s = Math.max(0, Math.min(len, entry.selStart ?? len));
+      const e = Math.max(0, Math.min(len, entry.selEnd ?? s));
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(s, e);
+    }
+  });
+}
+
+function undoEditor() {
+  if (!canUndo.value) return;
+  applyHistoryEntry(editorHistoryIndex.value - 1);
+}
+
+function redoEditor() {
+  if (!canRedo.value) return;
+  applyHistoryEntry(editorHistoryIndex.value + 1);
+}
+
 // ===== 群組管理彈窗 =====
 const groupModalOpen = ref(false);
 const groupSaving = ref(false);
@@ -614,6 +692,7 @@ async function startCreateNote() {
 
   mode.value = "edit";
   editorViewMode.value = window.innerWidth <= 900 ? "write" : "split";
+  resetEditorHistory();
   await ensureMembersAndGroupsLoaded();
 }
 
@@ -647,6 +726,7 @@ function startBlankNote() {
   shareMemberSearch.value = "";
   tagDropdownOpen.value = false;
   tagActiveIndex.value = -1;
+  resetEditorHistory();
   window.scrollTo({ top: 0, behavior: "smooth" });
   showToast("已開啟全新空白筆記");
 }
@@ -675,6 +755,7 @@ async function startEditNote(noteObj) {
 
   mode.value = "edit";
   editorViewMode.value = window.innerWidth <= 900 ? "write" : "split";
+  resetEditorHistory();
   await ensureMembersAndGroupsLoaded();
 }
 
@@ -682,6 +763,61 @@ function cancelEdit() {
   mode.value = "read";
   editorError.value = "";
 }
+
+// 追蹤 Markdown 內文歷程（同時支援一般打字、工具列格式化、Tab／Enter、圖片縮放與對齊）
+watch(
+  () => editor.content_md,
+  (newVal, oldVal) => {
+    if (mode.value !== "edit" || isApplyingHistory) {
+      pendingTypingInput = false;
+      return;
+    }
+    const fromTyping = pendingTypingInput;
+    pendingTypingInput = false;
+
+    if (editorHistory.value.length === 0) {
+      editorHistory.value = [
+        { content: oldVal ?? "", selStart: 0, selEnd: 0 }
+      ];
+      editorHistoryIndex.value = 0;
+    }
+
+    const cur = editorHistory.value[editorHistoryIndex.value];
+    if (cur && cur.content === newVal) return;
+
+    // 編輯後清掉重做分支
+    if (editorHistoryIndex.value < editorHistory.value.length - 1) {
+      editorHistory.value = editorHistory.value.slice(0, editorHistoryIndex.value + 1);
+    }
+
+    const { selStart, selEnd } = captureEditorSelection();
+    const now = Date.now();
+    const deltaLen = Math.abs(String(newVal || "").length - String(oldVal || "").length);
+    const shouldCoalesceTyping =
+      fromTyping &&
+      editorHistoryIndex.value > 0 &&
+      lastTypedSnapshotAt > 0 &&
+      now - lastTypedSnapshotAt < 650 &&
+      deltaLen <= 3;
+
+    if (shouldCoalesceTyping) {
+      editorHistory.value[editorHistoryIndex.value] = {
+        content: newVal,
+        selStart,
+        selEnd
+      };
+    } else {
+      editorHistory.value.push({ content: newVal, selStart, selEnd });
+      if (editorHistory.value.length > MAX_EDITOR_HISTORY) {
+        editorHistory.value.shift();
+      }
+      editorHistoryIndex.value = editorHistory.value.length - 1;
+    }
+
+    lastTypedSnapshotAt = fromTyping ? now : 0;
+  },
+  { flush: "sync" }
+);
 
 // 自動暫存新筆記草稿
 watch(
@@ -877,6 +1013,15 @@ function getSelectedLineRange(text, start, end) {
   return { lineStart, lineEnd };
 }
 
+function splitQuotePrefix(line) {
+  const m = String(line || "").match(/^(\s*>\s?)(.*)$/);
+  if (!m) {
+    return { quotePrefix: "", rest: String(line || ""), hasQuote: false };
+  }
+  const qp = m[1].endsWith(" ") ? m[1] : `${m[1]} `;
+  return { quotePrefix: qp, rest: m[2], hasQuote: true };
+}
+
 function indentSelection(direction) {
   const el = textareaRef.value;
   if (!el) return;
@@ -890,20 +1035,24 @@ function indentSelection(direction) {
   let firstDelta = 0;
   let totalDelta = 0;
   const nextLines = lines.map((line, idx) => {
+    const { quotePrefix, rest, hasQuote } = splitQuotePrefix(line);
+    const target = hasQuote ? rest : line;
+    const prefix = hasQuote ? quotePrefix : "";
     if (direction > 0) {
-      if (idx === 0) firstDelta = 2;
-      totalDelta += 2;
-      return `  ${line}`;
+      const d = 2 + (prefix.length - (hasQuote ? (line.match(/^(\s*>\s?)/)?.[1]?.length || 0) : 0));
+      if (idx === 0) firstDelta = d;
+      totalDelta += d;
+      return `${prefix}  ${target}`;
     }
-    if (line.startsWith("  ")) {
+    if (target.startsWith("  ")) {
       if (idx === 0) firstDelta = -2;
       totalDelta -= 2;
-      return line.slice(2);
+      return `${prefix}${target.slice(2)}`;
     }
-    if (line.startsWith("\t") || line.startsWith(" ")) {
+    if (target.startsWith("\t") || target.startsWith(" ")) {
       if (idx === 0) firstDelta = -1;
       totalDelta -= 1;
-      return line.slice(1);
+      return `${prefix}${target.slice(1)}`;
     }
     return line;
   });
@@ -931,25 +1080,32 @@ function applyUlStyle(option) {
   const { lineStart, lineEnd } = getSelectedLineRange(text, start, end);
   const block = text.slice(lineStart, lineEnd);
 
-  if (!block.trim()) {
-    const indent = (block.match(/^(\s*)/) || ["", ""])[1];
-    const placeholder = option.id === "todo" || option.id === "done" ? "練習項目" : "項目內容";
-    const inserted = `${indent}${option.prefix}${placeholder}`;
-    editor.content_md = text.slice(0, lineStart) + inserted + text.slice(lineEnd);
-    nextTick(() => {
-      el.focus();
-      const pos = lineStart + indent.length + option.prefix.length;
-      el.setSelectionRange(pos, pos + placeholder.length);
-    });
-    return;
+  const lines = block.split("\n");
+  // 單行空白（或單行只有 `> ` 重點區塊前綴）時，直接插入帶佔位字的項目
+  if (lines.length === 1) {
+    const { quotePrefix, rest } = splitQuotePrefix(lines[0]);
+    if (!rest.trim()) {
+      const indent = (rest.match(/^(\s*)/) || ["", ""])[1];
+      const placeholder =
+        option.id === "todo" || option.id === "done" ? "練習項目" : "項目內容";
+      const inserted = `${quotePrefix}${indent}${option.prefix}${placeholder}`;
+      editor.content_md = text.slice(0, lineStart) + inserted + text.slice(lineEnd);
+      nextTick(() => {
+        el.focus();
+        const pos = lineStart + quotePrefix.length + indent.length + option.prefix.length;
+        el.setSelectionRange(pos, pos + placeholder.length);
+      });
+      return;
+    }
   }
 
-  const lines = block.split("\n");
   const nextLines = lines.map((line) => {
     if (!line.trim()) return line;
-    const indent = (line.match(/^(\s*)/) || ["", ""])[1];
-    const body = line.slice(indent.length).replace(EXISTING_LIST_PREFIX_RE, "");
-    return `${indent}${option.prefix}${body}`;
+    const { quotePrefix, rest } = splitQuotePrefix(line);
+    if (!rest.trim()) return line;
+    const indent = (rest.match(/^(\s*)/) || ["", ""])[1];
+    const body = rest.slice(indent.length).replace(EXISTING_LIST_PREFIX_RE, "");
+    return `${quotePrefix}${indent}${option.prefix}${body}`;
   });
   const replaced = nextLines.join("\n");
   editor.content_md = text.slice(0, lineStart) + replaced + text.slice(lineEnd);
@@ -972,29 +1128,35 @@ function applyOlStyle(styleId) {
   const { lineStart, lineEnd } = getSelectedLineRange(text, start, end);
   const block = text.slice(lineStart, lineEnd);
 
-  if (!block.trim()) {
-    const indent = (block.match(/^(\s*)/) || ["", ""])[1];
-    const marker = formatOrderedMarker(styleId, 1);
-    const placeholder = "項目內容";
-    const inserted = `${indent}${marker}${placeholder}`;
-    editor.content_md = text.slice(0, lineStart) + inserted + text.slice(lineEnd);
-    nextTick(() => {
-      el.focus();
-      const pos = lineStart + indent.length + marker.length;
-      el.setSelectionRange(pos, pos + placeholder.length);
-    });
-    return;
+  const lines = block.split("\n");
+  // 單行空白（或單行只有 `> ` 重點區塊前綴）時，保留 `> ` 並在區塊內插入編號
+  if (lines.length === 1) {
+    const { quotePrefix, rest } = splitQuotePrefix(lines[0]);
+    if (!rest.trim()) {
+      const indent = (rest.match(/^(\s*)/) || ["", ""])[1];
+      const marker = formatOrderedMarker(styleId, 1);
+      const placeholder = "項目內容";
+      const inserted = `${quotePrefix}${indent}${marker}${placeholder}`;
+      editor.content_md = text.slice(0, lineStart) + inserted + text.slice(lineEnd);
+      nextTick(() => {
+        el.focus();
+        const pos = lineStart + quotePrefix.length + indent.length + marker.length;
+        el.setSelectionRange(pos, pos + placeholder.length);
+      });
+      return;
+    }
   }
 
-  const lines = block.split("\n");
   let seq = 1;
   const nextLines = lines.map((line) => {
     if (!line.trim()) return line;
-    const indent = (line.match(/^(\s*)/) || ["", ""])[1];
-    const body = line.slice(indent.length).replace(EXISTING_LIST_PREFIX_RE, "");
+    const { quotePrefix, rest } = splitQuotePrefix(line);
+    if (!rest.trim()) return line;
+    const indent = (rest.match(/^(\s*)/) || ["", ""])[1];
+    const body = rest.slice(indent.length).replace(EXISTING_LIST_PREFIX_RE, "");
     const marker = formatOrderedMarker(styleId, seq);
     seq += 1;
-    return `${indent}${marker}${body}`;
+    return `${quotePrefix}${indent}${marker}${body}`;
   });
   const replaced = nextLines.join("\n");
   editor.content_md = text.slice(0, lineStart) + replaced + text.slice(lineEnd);
@@ -1124,18 +1286,21 @@ function handleTextareaKeydown(event) {
     const lineStart = text.lastIndexOf("\n", Math.max(0, pos - 1)) + 1;
     const currentLine = text.slice(lineStart, pos);
 
-    const listInfo = computeNextLinePrefix(currentLine);
+    const { quotePrefix, rest: lineWithoutQuote, hasQuote } = splitQuotePrefix(currentLine);
+    const listInfo = computeNextLinePrefix(hasQuote ? lineWithoutQuote : currentLine);
     if (listInfo) {
       event.preventDefault();
-      // 若該清單行沒有輸入文字再按 Enter，清空前綴離開清單
+      // 若該清單行沒有輸入文字再按 Enter：若在重點區塊內先退回 `> `，一般清單則離開清單
       if (!listInfo.body.trim()) {
-        editor.content_md = text.slice(0, lineStart) + text.slice(pos);
+        const replacement = hasQuote ? quotePrefix : "";
+        editor.content_md = text.slice(0, lineStart) + replacement + text.slice(pos);
         nextTick(() => {
           el.focus();
-          el.setSelectionRange(lineStart, lineStart);
+          const nextPos = lineStart + replacement.length;
+          el.setSelectionRange(nextPos, nextPos);
         });
       } else {
-        const insertion = `\n${listInfo.indent}${listInfo.nextPrefix}`;
+        const insertion = `\n${hasQuote ? quotePrefix : ""}${listInfo.indent}${listInfo.nextPrefix}`;
         editor.content_md = text.slice(0, pos) + insertion + text.slice(pos);
         nextTick(() => {
           el.focus();
@@ -1721,6 +1886,39 @@ function handleMarkdownBodyClick(event) {
 }
 
 function handleKeydown(event) {
+  // 編輯模式快捷鍵：Ctrl+Z / Cmd+Z 復原、Ctrl+Y 或 Ctrl+Shift+Z 重做
+  if (
+    mode.value === "edit" &&
+    !groupModalOpen.value &&
+    !lightboxUrl.value &&
+    !event.isComposing &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey
+  ) {
+    const key = String(event.key || "").toLowerCase();
+    const target = event.target;
+    const isOtherField =
+      target &&
+      target !== textareaRef.value &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable);
+
+    if (!isOtherField) {
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undoEditor();
+        return;
+      }
+      if ((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)) {
+        event.preventDefault();
+        redoEditor();
+        return;
+      }
+    }
+  }
+
   if (event.key !== "Escape") return;
   if (openToolMenu.value) {
     openToolMenu.value = "";
@@ -2312,6 +2510,25 @@ onBeforeUnmount(() => {
       <div class="editor-card editor-body-card">
         <div class="md-toolbar">
           <div class="md-tool-group">
+            <button
+              type="button"
+              class="md-tool-btn"
+              title="復原上一動（Ctrl+Z）"
+              :disabled="!canUndo"
+              @click="undoEditor"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              class="md-tool-btn"
+              title="重做（Ctrl+Y / Ctrl+Shift+Z）"
+              :disabled="!canRedo"
+              @click="redoEditor"
+            >
+              ↷
+            </button>
+            <span class="md-tool-sep" aria-hidden="true"></span>
             <button type="button" class="md-tool-btn" title="大標題 H1" @click="insertLinePrefix('# ', '大標題')">H1</button>
             <button type="button" class="md-tool-btn" title="章節標題 H2" @click="insertLinePrefix('## ', '章節標題')">H2</button>
             <button type="button" class="md-tool-btn" title="子標題 H3" @click="insertLinePrefix('### ', '子標題')">H3</button>
@@ -2494,12 +2711,13 @@ onBeforeUnmount(() => {
               ref="textareaRef"
               v-model="editor.content_md"
               class="md-textarea"
-              placeholder="使用 Markdown 撰寫技術筆記（# 章節標題會自動產生目錄）&#10;&#10;按 Tab / Shift+Tab 可快速縮排；清單換行會自動接續編號；支援 Ctrl+V 貼上截圖或拖曳圖片上傳！"
+              placeholder="使用 Markdown 撰寫技術筆記（# 章節標題會自動產生目錄）&#10;&#10;按 Tab / Shift+Tab 可快速縮排；Ctrl+Z 復原上一動；清單換行會自動接續編號；支援 Ctrl+V 貼上截圖或拖曳圖片上傳！"
+              @beforeinput="handleTextareaBeforeInput"
               @keydown="handleTextareaKeydown"
               @paste="handleEditorPaste"
             ></textarea>
             <div class="editor-write-footer">
-              <span>提示：按 Tab／Shift+Tab 縮排；清單按 Enter 自動接續下一項編號；支援直接貼上或拖曳圖片。</span>
+              <span>提示：Ctrl+Z 復原／Ctrl+Y 重做；按 Tab／Shift+Tab 縮排；支援直接貼上或拖曳圖片。</span>
               <span>{{ editor.content_md.length }} 字元</span>
             </div>
           </div>
@@ -3820,6 +4038,14 @@ onBeforeUnmount(() => {
   color: #334155;
 }
 
+.markdown-body :deep(.md-quote-list) {
+  margin: 4px 0 2px;
+}
+
+.markdown-body :deep(.md-quote-text + .md-quote-text) {
+  margin-top: 4px;
+}
+
 .markdown-body :deep(.md-inline-code) {
   background: #f1f5f9;
   color: #0f172a;
@@ -4611,6 +4837,19 @@ onBeforeUnmount(() => {
   background: #f0f9ff;
   border-color: #7dd3fc;
   color: #0369a1;
+}
+
+.md-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.md-tool-sep {
+  width: 1px;
+  height: 18px;
+  background: #cbd5e1;
+  margin: 0 2px;
+  align-self: center;
 }
 
 .md-menu-wrap {

@@ -617,6 +617,40 @@ async function startCreateNote() {
   await ensureMembersAndGroupsLoaded();
 }
 
+function startBlankNote() {
+  if (isGuest.value || saving.value) return;
+  const hasContent = Boolean(
+    editor.id ||
+      editor.title.trim() ||
+      editor.summary.trim() ||
+      editor.content_md.trim() ||
+      editor.tags.length > 0
+  );
+  if (
+    hasContent &&
+    !window.confirm("確定要清空目前編輯內容並開啟全新空白筆記嗎？（未儲存的變更將清除）")
+  ) {
+    return;
+  }
+  clearLocalDraft();
+  editorError.value = "";
+  editor.id = "";
+  editor.title = "";
+  editor.category = "溯溪";
+  editor.tags = [];
+  editor.tagInput = "";
+  editor.summary = "";
+  editor.content_md = "";
+  editor.visibility = "private";
+  editor.shared_user_ids = [];
+  editor.shared_group_ids = [];
+  shareMemberSearch.value = "";
+  tagDropdownOpen.value = false;
+  tagActiveIndex.value = -1;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  showToast("已開啟全新空白筆記");
+}
+
 async function startEditNote(noteObj) {
   if (isGuest.value || !noteObj?.can_edit) return;
   editorError.value = "";
@@ -2864,7 +2898,32 @@ onBeforeUnmount(() => {
           </span>
         </button>
 
-        <!-- 編輯模式：2. 匯入 .md -->
+        <!-- 編輯模式：2. 開新空白筆記 -->
+        <button
+          type="button"
+          class="toolbar-btn toolbar-edit"
+          :disabled="saving || uploadingImage"
+          @click="startBlankNote"
+        >
+          <svg
+            class="toolbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="12" y1="18" x2="12" y2="12" />
+            <line x1="9" y1="15" x2="15" y2="15" />
+          </svg>
+          <span class="mobile-label">開新</span>
+          <span class="toolbar-tooltip">開啟全新空白筆記</span>
+        </button>
+
+        <!-- 編輯模式：3. 匯入 .md -->
         <button
           type="button"
           class="toolbar-btn toolbar-export"

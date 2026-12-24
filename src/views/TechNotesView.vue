@@ -4076,6 +4076,12 @@ onBeforeUnmount(() => {
   margin: 4px 0 2px;
 }
 
+.markdown-body :deep(.md-quote .md-li-num),
+.markdown-body :deep(.md-quote .md-li-dot),
+.markdown-body :deep(.md-quote .md-li-check) {
+  color: inherit;
+}
+
 .markdown-body :deep(.md-quote-text + .md-quote-text) {
   margin-top: 4px;
 }

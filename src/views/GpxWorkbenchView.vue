@@ -33,8 +33,15 @@ const isProcessing = ref(false)
 const batchProgressText = ref('')
 const modalPhotoProgressText = ref('')
 const deletingCloudId = ref('')
+const isSavingBasicInfo = ref(false)
+const isSavingQuickEdit = ref(false)
 const isBusy = computed(
-  () => isProcessing.value || isSavingCloud.value || Boolean(deletingCloudId.value),
+  () =>
+    isProcessing.value ||
+    isSavingCloud.value ||
+    isSavingBasicInfo.value ||
+    isSavingQuickEdit.value ||
+    Boolean(deletingCloudId.value),
 )
 
 // 手機批次選取照片前的提醒彈窗（可勾選「之後不再顯示」，全站共用設定）
@@ -78,6 +85,18 @@ function handleWorkbenchKeydown(event) {
     showPhotoTipModal.value = false
   } else if (lightboxImages.value.length > 0) {
     closeLightbox()
+  } else if (quickEditRecord.value && !isSavingQuickEdit.value) {
+    closeQuickEditCloudModal()
+  } else if (isSaveModalOpen.value && !isSavingCloud.value) {
+    isSaveModalOpen.value = false
+  } else if (viewingTarget.value) {
+    closeAnnotationDetail()
+  } else if (isModalOpen.value) {
+    isModalOpen.value = false
+  } else if (isHistoryOpen.value) {
+    isHistoryOpen.value = false
+  } else if (isEditingBasicInfo.value && !isSavingBasicInfo.value) {
+    cancelEditingBasicInfo()
   }
 }
 
@@ -255,6 +274,16 @@ const saveMode = ref('create') // "create" | "update"
 const isSavingCloud = ref(false)
 const saveProgressText = ref('')
 
+// 工作台路線基本資訊（名稱／備註）內嵌編輯狀態
+const isEditingBasicInfo = ref(false)
+const basicInfoDraftName = ref('')
+const basicInfoDraftDescription = ref('')
+
+// 雲端清單快速編輯基本資訊彈窗狀態
+const quickEditRecord = ref(null)
+const quickEditTitle = ref('')
+const quickEditDescription = ref('')
+
 // 路徑點位圖文標註清單
 const annotations = ref([])
 const focusedPointIndex = ref(null)
@@ -273,6 +302,8 @@ const isConfirmingDelete = ref(false)
 const isEditing = ref(false)
 const editName = ref('')
 const editText = ref('')
+const editEle = ref('')
+const editTakenAt = ref('')
 const editImages = ref([])
 const isEditPhotoDragging = ref(false)
 
@@ -373,6 +404,8 @@ async function loadCloudRecord(recordId) {
 
     const rec = data.record
     const parsed = parseGpxContent(rec.gpx_xml, rec.title)
+    parsed.name = rec.title || parsed.name
+    parsed.description = rec.description || ''
     if (Array.isArray(rec.waypoints)) {
       parsed.waypoints = realignItemsToPoints(rec.waypoints, parsed.points)
     }
@@ -396,6 +429,7 @@ async function loadCloudRecord(recordId) {
       updated_at: rec.updated_at || rec.created_at || '',
     }
 
+    isEditingBasicInfo.value = false
     isEditingTrack.value = false
     editTool.value = 'trim'
     trackHistory.value = []
@@ -412,6 +446,147 @@ async function loadCloudRecord(recordId) {
   } finally {
     isProcessing.value = false
     batchProgressText.value = ''
+  }
+}
+
+function syncUpdatedCloudBasicInfo(updatedRec) {
+  if (!updatedRec?.id) return
+  const idx = cloudRecords.value.findIndex((r) => r.id === updatedRec.id)
+  if (idx !== -1) {
+    cloudRecords.value.splice(idx, 1, {
+      ...cloudRecords.value[idx],
+      title: updatedRec.title,
+      description: updatedRec.description || '',
+      updated_at: updatedRec.updated_at || cloudRecords.value[idx].updated_at,
+    })
+  }
+  if (currentCloudRecord.value?.id === updatedRec.id) {
+    currentCloudRecord.value = {
+      ...currentCloudRecord.value,
+      title: updatedRec.title,
+      description: updatedRec.description || '',
+      updated_at: updatedRec.updated_at || currentCloudRecord.value.updated_at,
+    }
+    if (gpxData.value) {
+      gpxData.value.name = updatedRec.title
+      gpxData.value.description = updatedRec.description || ''
+    }
+  }
+}
+
+function startEditingBasicInfo() {
+  if (!gpxData.value || isBusy.value) return
+  basicInfoDraftName.value = gpxData.value.name || ''
+  basicInfoDraftDescription.value =
+    typeof gpxData.value.description === 'string'
+      ? gpxData.value.description
+      : currentCloudRecord.value?.description || ''
+  isEditingBasicInfo.value = true
+}
+
+function cancelEditingBasicInfo() {
+  if (isSavingBasicInfo.value) return
+  isEditingBasicInfo.value = false
+}
+
+function applyBasicInfoLocal() {
+  if (!gpxData.value) return
+  const trimmedName = basicInfoDraftName.value.trim()
+  if (!trimmedName) {
+    alert('請輸入路線名稱')
+    return
+  }
+  gpxData.value.name = trimmedName
+  gpxData.value.description = basicInfoDraftDescription.value.trim().slice(0, 1000)
+  isEditingBasicInfo.value = false
+  showToast('已更新路線基本資訊（匯出或儲存至雲端時將一併套用）')
+}
+
+async function saveBasicInfoToCloud() {
+  if (!gpxData.value || !currentCloudRecord.value?.can_edit || isGuest.value) return
+  const trimmedName = basicInfoDraftName.value.trim()
+  if (!trimmedName) {
+    alert('請輸入路線名稱')
+    return
+  }
+  const trimmedDescription = basicInfoDraftDescription.value.trim().slice(0, 1000)
+
+  errorMessage.value = ''
+  clearToast()
+  isSavingBasicInfo.value = true
+  try {
+    const res = await fetch(
+      `/api/gpx/records/${encodeURIComponent(currentCloudRecord.value.id)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          title: trimmedName,
+          description: trimmedDescription,
+        }),
+      },
+    )
+    const data = await parseJsonSafe(res)
+    if (!res.ok || !data.ok || !data.record) {
+      throw new Error(data.error || '更新雲端基本資訊失敗')
+    }
+    syncUpdatedCloudBasicInfo(data.record)
+    isEditingBasicInfo.value = false
+    showToast(`已更新雲端路線基本資訊「${data.record.title}」`)
+  } catch (err) {
+    errorMessage.value = err.message || '更新雲端基本資訊失敗'
+  } finally {
+    isSavingBasicInfo.value = false
+  }
+}
+
+function openQuickEditCloudModal(rec) {
+  if (!rec?.id || !rec.can_edit || isGuest.value || isBusy.value) return
+  quickEditRecord.value = rec
+  quickEditTitle.value = rec.title || ''
+  quickEditDescription.value = rec.description || ''
+}
+
+function closeQuickEditCloudModal() {
+  if (isSavingQuickEdit.value) return
+  quickEditRecord.value = null
+}
+
+async function submitQuickEditCloud() {
+  const target = quickEditRecord.value
+  if (!target?.id || isGuest.value) return
+  const trimmedTitle = quickEditTitle.value.trim()
+  if (!trimmedTitle) {
+    alert('請輸入路線名稱')
+    return
+  }
+  const trimmedDescription = quickEditDescription.value.trim().slice(0, 1000)
+
+  errorMessage.value = ''
+  clearToast()
+  isSavingQuickEdit.value = true
+  try {
+    const res = await fetch(`/api/gpx/records/${encodeURIComponent(target.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        title: trimmedTitle,
+        description: trimmedDescription,
+      }),
+    })
+    const data = await parseJsonSafe(res)
+    if (!res.ok || !data.ok || !data.record) {
+      throw new Error(data.error || '更新雲端基本資訊失敗')
+    }
+    syncUpdatedCloudBasicInfo(data.record)
+    quickEditRecord.value = null
+    showToast(`已更新雲端路線「${data.record.title}」的基本資訊`)
+  } catch (err) {
+    errorMessage.value = err.message || '更新雲端基本資訊失敗'
+  } finally {
+    isSavingQuickEdit.value = false
   }
 }
 
@@ -479,8 +654,11 @@ async function deleteCloudRecord(rec) {
 
 function openSaveCloudModal() {
   if (!gpxData.value) return
-  saveTitle.value = currentCloudRecord.value?.title || gpxData.value.name || ''
-  saveDescription.value = currentCloudRecord.value?.description || ''
+  saveTitle.value = (gpxData.value.name || '').trim() || currentCloudRecord.value?.title || ''
+  saveDescription.value =
+    typeof gpxData.value.description === 'string'
+      ? gpxData.value.description
+      : currentCloudRecord.value?.description || ''
   saveMode.value = currentCloudRecord.value?.can_edit ? 'update' : 'create'
   saveProgressText.value = ''
   isSaveModalOpen.value = true
@@ -564,9 +742,11 @@ async function submitCloudSave() {
     const nextAnnotations = await processItemList(annotations.value)
 
     saveProgressText.value = '正在儲存軌跡與標註資料...'
+    const trimmedDescription = saveDescription.value.trim().slice(0, 1000)
     const nextGpxForExport = {
       ...gpxData.value,
       name: trimmedTitle,
+      description: trimmedDescription,
       waypoints: nextWaypoints,
     }
     const gpxXml = buildExportGpx(nextGpxForExport, nextAnnotations)
@@ -582,7 +762,7 @@ async function submitCloudSave() {
       credentials: 'same-origin',
       body: JSON.stringify({
         title: trimmedTitle,
-        description: saveDescription.value.trim(),
+        description: trimmedDescription,
         gpx_xml: gpxXml,
         stats: gpxData.value.stats,
         waypoints: nextWaypoints,
@@ -598,6 +778,7 @@ async function submitCloudSave() {
     gpxData.value = nextGpxForExport
     annotations.value = nextAnnotations
     currentCloudRecord.value = data.record
+    isEditingBasicInfo.value = false
     isSaveModalOpen.value = false
 
     await fetchCloudRecords()
@@ -627,7 +808,11 @@ function pushTrackHistory() {
  */
 function applyUpdatedPoints(nextRawPoints) {
   if (!gpxData.value) return
-  const rebuilt = recalculateGpxTrack(nextRawPoints, gpxData.value.name)
+  const rebuilt = recalculateGpxTrack(
+    nextRawPoints,
+    gpxData.value.name,
+    gpxData.value.description || '',
+  )
   gpxData.value = {
     ...gpxData.value,
     stats: rebuilt.stats,
@@ -683,7 +868,7 @@ function startBlankDrawing() {
   const now = new Date()
   const pad = (n) => String(n).padStart(2, '0')
   const defaultName = `自繪路線 ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-  const empty = recalculateGpxTrack([], defaultName)
+  const empty = recalculateGpxTrack([], defaultName, '')
   gpxData.value = {
     ...empty,
     waypoints: [],
@@ -694,6 +879,7 @@ function startBlankDrawing() {
   mainTrackColor.value = TRACK_PALETTE[0]
   activeTrackPosition.value = 0
   currentCloudRecord.value = null
+  isEditingBasicInfo.value = false
   trackHistory.value = []
   trimIndices.value = []
   focusedPointIndex.value = null
@@ -715,12 +901,13 @@ function startOverlayDrawing() {
     TRACK_PALETTE[(existing.length + overlaySeq) % TRACK_PALETTE.length]
 
   const draftName = `自繪支線 #${existing.length + 1}`
-  const empty = recalculateGpxTrack([], draftName)
+  const empty = recalculateGpxTrack([], draftName, '')
 
   existing.push({
     id: `ov-${overlaySeq++}`,
     isActive: true,
     name: empty.name,
+    description: '',
     points: [],
     waypoints: [],
     annotations: [],
@@ -861,6 +1048,11 @@ function startEditing() {
   if (!viewingItem.value) return
   editName.value = viewingItem.value.name || ''
   editText.value = viewingItem.value.text || ''
+  editEle.value =
+    viewingItem.value.ele !== null && viewingItem.value.ele !== undefined
+      ? String(viewingItem.value.ele)
+      : ''
+  editTakenAt.value = viewingItem.value.takenAt || ''
   editImages.value = Array.isArray(viewingItem.value.images) ? [...viewingItem.value.images] : []
   isConfirmingDelete.value = false
   isEditing.value = true
@@ -911,6 +1103,17 @@ function saveEdit() {
   const { type, item } = viewingTarget.value
   const trimmedName = editName.value.trim()
   const trimmedText = editText.value.trim()
+  const trimmedTakenAt = editTakenAt.value.trim()
+  const rawEleStr = String(editEle.value ?? '').trim()
+  let nextEle = item.ele
+  if (rawEleStr !== '') {
+    const parsedEle = Number(rawEleStr)
+    if (!Number.isFinite(parsedEle) || parsedEle < -500 || parsedEle > 9000) {
+      alert('參考海拔請輸入有效數值（-500 ～ 9000 m）')
+      return
+    }
+    nextEle = Math.round(parsedEle * 10) / 10
+  }
 
   if (type === 'waypoint') {
     if (!gpxData.value) return
@@ -920,6 +1123,8 @@ function saveEdit() {
         ...gpxData.value.waypoints[idx],
         name: trimmedName || item.name || `航點 #${idx + 1}`,
         text: trimmedText,
+        ele: nextEle,
+        takenAt: trimmedTakenAt,
         images: [...editImages.value],
       }
       gpxData.value.waypoints.splice(idx, 1, updated)
@@ -936,6 +1141,8 @@ function saveEdit() {
         ...annotations.value[idx],
         name: trimmedName,
         text: trimmedText,
+        ele: nextEle,
+        takenAt: trimmedTakenAt,
         images: [...editImages.value],
       }
       annotations.value.splice(idx, 1, updated)
@@ -1008,6 +1215,7 @@ function makeOverlayEntry(parsedGpx, restoredNotes = [], sourceLabel = '本機')
   return {
     id: `ov-${overlaySeq++}`,
     name: parsedGpx.name || '未命名軌跡',
+    description: parsedGpx.description || '',
     points: parsedGpx.points || [],
     waypoints: parsedGpx.waypoints || [],
     annotations: restoredNotes || [],
@@ -1149,6 +1357,7 @@ async function processFiles(fileList, { appendAsOverlay = false, fromFolder = fa
     }
 
     currentCloudRecord.value = null
+    isEditingBasicInfo.value = false
     isEditingTrack.value = false
     editTool.value = 'trim'
     trackHistory.value = []
@@ -1265,6 +1474,8 @@ async function overlayCloudRecord(rec) {
     }
     const full = data.record
     const parsed = parseGpxContent(full.gpx_xml, full.title)
+    parsed.name = full.title || parsed.name
+    parsed.description = full.description || ''
     if (Array.isArray(full.waypoints)) {
       parsed.waypoints = realignItemsToPoints(full.waypoints, parsed.points)
     }
@@ -1289,6 +1500,7 @@ function getFullTrackEntries() {
     id: `ov-${overlaySeq++}`,
     isActive: true,
     name: gpxData.value.name || '未命名軌跡',
+    description: gpxData.value.description || '',
     points: gpxData.value.points || [],
     waypoints: gpxData.value.waypoints || [],
     annotations: annotations.value || [],
@@ -1313,6 +1525,7 @@ function applyFullTrackEntries(entries, { resetEditor = false } = {}) {
     mainTrackColor.value = TRACK_PALETTE[0]
     activeTrackPosition.value = 0
     currentCloudRecord.value = null
+    isEditingBasicInfo.value = false
     isEditingTrack.value = false
     editTool.value = 'trim'
     trackHistory.value = []
@@ -1331,6 +1544,7 @@ function applyFullTrackEntries(entries, { resetEditor = false } = {}) {
     .map((item) => ({
       id: item.id || `ov-${overlaySeq++}`,
       name: item.name,
+      description: item.description || '',
       points: item.points,
       waypoints: item.waypoints || [],
       annotations: item.annotations || [],
@@ -1343,6 +1557,7 @@ function applyFullTrackEntries(entries, { resetEditor = false } = {}) {
 
   gpxData.value = {
     name: nextActive.name,
+    description: nextActive.description || '',
     points: nextActive.points,
     waypoints: nextActive.waypoints || [],
     stats: nextActive.stats,
@@ -1355,6 +1570,7 @@ function applyFullTrackEntries(entries, { resetEditor = false } = {}) {
 
   if (resetEditor) {
     currentCloudRecord.value = null
+    isEditingBasicInfo.value = false
     isEditingTrack.value = false
     editTool.value = 'trim'
     trackHistory.value = []
@@ -1473,6 +1689,7 @@ function mergeVisibleTracksToMain() {
       .map((item) => ({
         id: item.id || `ov-${overlaySeq++}`,
         name: item.name,
+        description: item.description || '',
         points: item.points,
         waypoints: item.waypoints || [],
         annotations: item.annotations || [],
@@ -1490,6 +1707,7 @@ function mergeVisibleTracksToMain() {
     mainTrackColor.value = TRACK_PALETTE[0]
     activeTrackPosition.value = 0
     currentCloudRecord.value = null
+    isEditingBasicInfo.value = false
     isEditingTrack.value = false
     editTool.value = 'trim'
     trackHistory.value = []
@@ -1981,6 +2199,15 @@ onBeforeUnmount(() => {
               <span class="history-time">{{ rec.updated_at || rec.created_at }}</span>
               <div class="history-card-btns">
                 <button
+                  v-if="!isGuest && rec.can_edit"
+                  type="button"
+                  class="history-edit-btn"
+                  :disabled="isBusy"
+                  @click.stop="openQuickEditCloudModal(rec)"
+                >
+                  編輯
+                </button>
+                <button
                   type="button"
                   class="history-download-btn"
                   :disabled="isBusy || downloadingCloudId === rec.id"
@@ -1989,7 +2216,7 @@ onBeforeUnmount(() => {
                   {{ downloadingCloudId === rec.id ? '下載中...' : '下載' }}
                 </button>
                 <button
-                  v-if="rec.can_edit"
+                  v-if="!isGuest && rec.can_edit"
                   type="button"
                   class="history-del-btn"
                   :disabled="isBusy"
@@ -2014,24 +2241,108 @@ onBeforeUnmount(() => {
     <template v-else>
       <!-- 1. 路線資訊摘要卡片 -->
       <section class="route-summary-card">
-        <div class="route-title-row">
-          <input
-            v-if="isEditingTrack"
-            v-model="gpxData.name"
-            type="text"
-            class="route-name-input"
-            maxlength="100"
-            placeholder="輸入路線名稱..."
-          />
-          <h2 v-else class="route-name">{{ gpxData.name }}</h2>
-          <span v-if="currentCloudRecord" class="route-badge">
-            ☁️ 雲端紀錄・{{ currentCloudRecord.author_name }}（{{ currentCloudRecord.updated_at }}）
-          </span>
-        </div>
+        <template v-if="!isEditingBasicInfo">
+          <div class="route-title-row">
+            <div class="route-title-main">
+              <h2 class="route-name">{{ gpxData.name || '未命名路線' }}</h2>
+              <span v-if="currentCloudRecord" class="route-badge">
+                ☁️ 雲端紀錄・{{ currentCloudRecord.author_name }}（{{
+                  currentCloudRecord.updated_at
+                }}）
+              </span>
+            </div>
+            <button
+              type="button"
+              class="btn-edit-basic"
+              :disabled="isBusy"
+              @click="startEditingBasicInfo"
+            >
+              ✏️ 編輯基本資訊
+            </button>
+          </div>
 
-        <p v-if="currentCloudRecord?.description" class="route-cloud-desc">
-          {{ currentCloudRecord.description }}
-        </p>
+          <p v-if="gpxData.description" class="route-cloud-desc">
+            {{ gpxData.description }}
+          </p>
+        </template>
+
+        <div v-else class="basic-info-editor">
+          <div class="basic-info-editor-header">
+            <span class="basic-info-editor-title">✏️ 編輯路線基本資訊</span>
+            <span v-if="currentCloudRecord" class="route-badge">
+              ☁️ 雲端紀錄・{{ currentCloudRecord.author_name }}
+            </span>
+          </div>
+
+          <div class="form-group">
+            <div class="basic-info-label-row">
+              <label for="gpx-basic-name-input">路線名稱 *</label>
+              <span class="char-counter">{{ basicInfoDraftName.length }} / 100</span>
+            </div>
+            <input
+              id="gpx-basic-name-input"
+              v-model="basicInfoDraftName"
+              type="text"
+              class="text-input"
+              maxlength="100"
+              :disabled="isSavingBasicInfo"
+              placeholder="輸入路線名稱（例如：2026/12/18 風美溪溪降完整軌跡）"
+            />
+          </div>
+
+          <div class="form-group">
+            <div class="basic-info-label-row">
+              <label for="gpx-basic-desc-input">路線備註（選填：行程日期、水量、繩長建議、路況、撤退資訊等）</label>
+              <span class="char-counter">{{ basicInfoDraftDescription.length }} / 1000</span>
+            </div>
+            <textarea
+              id="gpx-basic-desc-input"
+              v-model="basicInfoDraftDescription"
+              rows="3"
+              maxlength="1000"
+              :disabled="isSavingBasicInfo"
+              placeholder="記錄這次行程日期、水量狀況、固定點／繩長建議或撤退資訊..."
+            ></textarea>
+          </div>
+
+          <div class="basic-info-editor-actions">
+            <button
+              type="button"
+              class="btn-secondary"
+              :disabled="isSavingBasicInfo"
+              @click="cancelEditingBasicInfo"
+            >
+              取消
+            </button>
+            <template v-if="currentCloudRecord?.can_edit && !isGuest">
+              <button
+                type="button"
+                class="btn-secondary"
+                :disabled="isSavingBasicInfo"
+                @click="applyBasicInfoLocal"
+              >
+                僅套用於本機
+              </button>
+              <button
+                type="button"
+                class="btn-primary"
+                :disabled="isSavingBasicInfo"
+                @click="saveBasicInfoToCloud"
+              >
+                {{ isSavingBasicInfo ? '更新雲端中...' : '☁️ 套用並更新雲端' }}
+              </button>
+            </template>
+            <button
+              v-else
+              type="button"
+              class="btn-primary"
+              :disabled="isSavingBasicInfo"
+              @click="applyBasicInfoLocal"
+            >
+              套用變更
+            </button>
+          </div>
+        </div>
 
         <div class="stats-grid">
           <div class="stat-item">
@@ -2364,7 +2675,7 @@ onBeforeUnmount(() => {
     </Transition>
 
     <!-- 側滑抽屜：雲端共享歷史紀錄清單 -->
-    <div v-if="isHistoryOpen" class="drawer-backdrop" @click.self="isHistoryOpen = false">
+    <div v-if="isHistoryOpen" class="drawer-backdrop" @mousedown.self="isHistoryOpen = false">
       <div class="history-drawer">
         <div class="drawer-header">
           <div>
@@ -2457,6 +2768,15 @@ onBeforeUnmount(() => {
                   疊加比對
                 </button>
                 <button
+                  v-if="!isGuest && rec.can_edit"
+                  type="button"
+                  class="history-edit-btn"
+                  :disabled="isBusy"
+                  @click.stop="openQuickEditCloudModal(rec)"
+                >
+                  編輯
+                </button>
+                <button
                   type="button"
                   class="history-download-btn"
                   :disabled="isBusy || downloadingCloudId === rec.id"
@@ -2465,7 +2785,7 @@ onBeforeUnmount(() => {
                   {{ downloadingCloudId === rec.id ? '下載中...' : '下載' }}
                 </button>
                 <button
-                  v-if="rec.can_edit"
+                  v-if="!isGuest && rec.can_edit"
                   type="button"
                   class="history-del-btn"
                   :disabled="isBusy"
@@ -2484,7 +2804,7 @@ onBeforeUnmount(() => {
     <div
       v-if="!isGuest && isSaveModalOpen"
       class="modal-backdrop"
-      @click.self="!isSavingCloud && (isSaveModalOpen = false)"
+      @mousedown.self="!isSavingCloud && (isSaveModalOpen = false)"
     >
       <div class="modal-card">
         <div class="modal-header">
@@ -2561,7 +2881,7 @@ onBeforeUnmount(() => {
     <div
       v-if="isModalOpen && selectedPoint"
       class="modal-backdrop"
-      @click.self="isModalOpen = false"
+      @mousedown.self="isModalOpen = false"
     >
       <div class="modal-card">
         <div class="modal-header">
@@ -2792,6 +3112,30 @@ onBeforeUnmount(() => {
             ></textarea>
           </div>
 
+          <div class="point-meta-edit-grid">
+            <div class="form-group">
+              <label>參考海拔（m，選填）</label>
+              <input
+                v-model="editEle"
+                type="number"
+                step="0.1"
+                class="text-input"
+                placeholder="例如：1250"
+              />
+            </div>
+
+            <div class="form-group">
+              <label>時間資訊（選填）</label>
+              <input
+                v-model="editTakenAt"
+                type="text"
+                class="text-input"
+                maxlength="60"
+                placeholder="例如：2026-12-24 09:30"
+              />
+            </div>
+          </div>
+
           <div class="form-group">
             <div class="upload-label-row">
               <label>現場照片（可新增或移除）</label>
@@ -2925,6 +3269,91 @@ onBeforeUnmount(() => {
             >
               選擇照片開始匯入
             </label>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 雲端共享紀錄快速編輯基本資訊彈窗 -->
+    <Teleport to="body">
+      <div
+        v-if="!isGuest && quickEditRecord"
+        class="modal-backdrop quick-edit-backdrop"
+        @mousedown.self="closeQuickEditCloudModal"
+      >
+        <div
+          class="modal-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gpx-quick-edit-title"
+        >
+          <div class="modal-header">
+            <h3 id="gpx-quick-edit-title">✏️ 編輯路線基本資訊</h3>
+            <button
+              type="button"
+              class="btn-close"
+              :disabled="isSavingQuickEdit"
+              @click="closeQuickEditCloudModal"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="cloud-summary-box">
+            <span>📏 {{ quickEditRecord.distance_km }} km</span>
+            <span>⬆️ +{{ quickEditRecord.ascent_m }} m</span>
+            <span>⬇️ -{{ quickEditRecord.descent_m }} m</span>
+            <span>📷 {{ quickEditRecord.photo_count }} 張照片</span>
+          </div>
+
+          <div class="form-group">
+            <div class="basic-info-label-row">
+              <label for="gpx-quick-edit-name">路線名稱 *</label>
+              <span class="char-counter">{{ quickEditTitle.length }} / 100</span>
+            </div>
+            <input
+              id="gpx-quick-edit-name"
+              v-model="quickEditTitle"
+              type="text"
+              class="text-input"
+              maxlength="100"
+              :disabled="isSavingQuickEdit"
+              placeholder="例如：2026/12/18 風美溪溪降完整軌跡"
+            />
+          </div>
+
+          <div class="form-group">
+            <div class="basic-info-label-row">
+              <label for="gpx-quick-edit-desc">路線備註（選填：行程日期、水量、繩長建議、路況等）</label>
+              <span class="char-counter">{{ quickEditDescription.length }} / 1000</span>
+            </div>
+            <textarea
+              id="gpx-quick-edit-desc"
+              v-model="quickEditDescription"
+              rows="4"
+              maxlength="1000"
+              :disabled="isSavingQuickEdit"
+              placeholder="記錄這次行程日期、水量狀況、固定點／繩長建議或撤退資訊..."
+            ></textarea>
+          </div>
+
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn-secondary"
+              :disabled="isSavingQuickEdit"
+              @click="closeQuickEditCloudModal"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              class="btn-primary"
+              :disabled="isSavingQuickEdit"
+              @click="submitQuickEditCloud"
+            >
+              {{ isSavingQuickEdit ? '更新中...' : '儲存變更' }}
+            </button>
           </div>
         </div>
       </div>
@@ -4895,5 +5324,161 @@ textarea:focus {
 
 .photo-tip-pick-btn {
   justify-content: center;
+}
+
+/* 路線基本資訊檢視與內嵌編輯 */
+.route-title-row {
+  justify-content: space-between;
+}
+
+.route-title-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.route-title-main .route-name {
+  margin: 0;
+  word-break: break-word;
+}
+
+.btn-edit-basic {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background-color: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-edit-basic:hover:not(:disabled) {
+  background-color: #e0f2fe;
+  border-color: #7dd3fc;
+}
+
+.btn-edit-basic:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.basic-info-editor {
+  background-color: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.basic-info-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.basic-info-editor-title {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.basic-info-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.char-counter {
+  font-size: 0.75rem;
+  color: #64748b;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.basic-info-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 雲端紀錄卡片編輯按鈕與換行 */
+.history-card-btns {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.history-edit-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-edit-btn:hover:not(:disabled) {
+  background-color: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.history-edit-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.quick-edit-backdrop {
+  z-index: 2100;
+}
+
+/* 點位編輯彈窗：海拔與時間雙欄輸入 */
+.point-meta-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 768px) {
+  .btn-edit-basic {
+    font-size: 0.8rem;
+    padding: 5px 10px;
+  }
+
+  .basic-info-editor {
+    padding: 12px;
+  }
+
+  .basic-info-editor-actions {
+    justify-content: stretch;
+  }
+
+  .basic-info-editor-actions > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .point-meta-edit-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

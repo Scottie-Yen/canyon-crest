@@ -79,6 +79,8 @@ export function parseGpxContent(xmlText, fallbackName = "未命名路線", optio
 
   const nameNode = doc.querySelector('trk > name') || doc.querySelector('metadata > name')
   const routeName = nameNode ? nameNode.textContent.trim() : fallbackName
+  const descNode = doc.querySelector('trk > desc') || doc.querySelector('metadata > desc')
+  const routeDescription = descNode ? descNode.textContent.trim() : ''
 
   const rawPoints = []
   const trkSegs = Array.from(doc.querySelectorAll('trkseg'))
@@ -207,6 +209,7 @@ export function parseGpxContent(xmlText, fallbackName = "未命名路線", optio
 
   return {
     name: routeName,
+    description: routeDescription,
     stats: {
       totalDistanceKm: (totalDistanceMeters / 1000).toFixed(2),
       totalAscent: Math.round(totalAscent),
@@ -236,6 +239,10 @@ function escapeXml(str) {
  */
 export function buildExportGpx(gpxData, annotations = []) {
   const routeName = escapeXml(gpxData.name || "CanyonCrest_Route");
+  const cleanRouteDesc = (gpxData.description || "").trim();
+  const routeDescTag = cleanRouteDesc
+    ? `\n    <desc>${escapeXml(cleanRouteDesc)}</desc>`
+    : "";
 
   // 1. 保留原本 GPX 檔案內的航點 (<wpt>)（反映編輯與刪除結果）
   const originalWptsXml = (gpxData.waypoints || [])
@@ -244,11 +251,15 @@ export function buildExportGpx(gpxData, annotations = []) {
         wpt.ele !== null && wpt.ele !== undefined
           ? `\n    <ele>${wpt.ele}</ele>`
           : "";
+      const cleanTime = (wpt.takenAt || "").trim();
+      const timeTag = cleanTime
+        ? `\n    <time>${escapeXml(cleanTime)}</time>`
+        : "";
       const cleanText = (wpt.text || "").trim();
       const descTag = cleanText
         ? `\n    <desc>${escapeXml(cleanText)}</desc>`
         : "";
-      return `  <wpt lat="${wpt.lat}" lon="${wpt.lon}">${eleTag}
+      return `  <wpt lat="${wpt.lat}" lon="${wpt.lon}">${eleTag}${timeTag}
     <name>${escapeXml(wpt.name)}</name>${descTag}
   </wpt>`;
     })
@@ -315,10 +326,10 @@ export function buildExportGpx(gpxData, annotations = []) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="CanyonCrest" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata>
-    <name>${routeName}</name>
+    <name>${routeName}</name>${routeDescTag}
   </metadata>
 ${originalWptsXml ? originalWptsXml + "\n" : ""}${customWptsXml ? customWptsXml + "\n" : ""}  <trk>
-    <name>${routeName}</name>
+    <name>${routeName}</name>${routeDescTag}
 ${trksegsXml}
   </trk>
 </gpx>`
@@ -327,10 +338,15 @@ ${trksegsXml}
 /**
  * 依目前軌跡點陣列重新計算里程、累積爬升／下降與路線統計數據
  */
-export function recalculateGpxTrack(rawPoints, previousName = "未命名路線") {
+export function recalculateGpxTrack(
+  rawPoints,
+  previousName = "未命名路線",
+  previousDescription = ""
+) {
   if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
     return {
       name: previousName,
+      description: previousDescription,
       stats: {
         totalDistanceKm: "0.00",
         totalAscent: 0,
@@ -405,6 +421,7 @@ export function recalculateGpxTrack(rawPoints, previousName = "未命名路線")
 
   return {
     name: previousName,
+    description: previousDescription,
     stats: {
       totalDistanceKm: (totalDistanceMeters / 1000).toFixed(2),
       totalAscent: Math.round(totalAscent),
@@ -553,8 +570,12 @@ export function mergeGpxTracks(trackItems = [], mergedName = "") {
   const finalName =
     (mergedName || "").trim() ||
     (valid.length === 1 ? valid[0].name : `${valid[0].name} 等 ${valid.length} 段合併`);
+  const mergedDescriptions = valid
+    .map((item) => (item.description || "").trim())
+    .filter(Boolean);
+  const finalDescription = Array.from(new Set(mergedDescriptions)).join("\n\n").slice(0, 1000);
 
-  const recalculated = recalculateGpxTrack(combinedPoints, finalName);
+  const recalculated = recalculateGpxTrack(combinedPoints, finalName, finalDescription);
   const alignedWaypoints = realignItemsToPoints(combinedWaypoints, recalculated.points);
   const alignedAnnotations = realignItemsToPoints(combinedAnnotations, recalculated.points).sort(
     (a, b) => a.pointIndex - b.pointIndex

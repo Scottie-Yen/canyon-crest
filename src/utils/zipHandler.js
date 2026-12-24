@@ -104,6 +104,7 @@ export async function exportZipPackage(gpxData, annotations = []) {
     JSON.stringify(
       {
         version: 2,
+        description: gpxData.description || "",
         waypoints: manifestWaypoints,
         annotations: manifestAnnotations
       },
@@ -146,6 +147,9 @@ export async function parseZipPackage(file) {
   if (manifestEntry) {
     const manifestText = await manifestEntry.async("string");
     const manifest = JSON.parse(manifestText);
+    if (typeof manifest.description === "string") {
+      gpxData.description = manifest.description;
+    }
     const maxIdx = Math.max(gpxData.points.length - 1, 0);
 
     // 還原 v2 壓縮包內的原始航點（包含名稱、說明、照片與刪除結果）

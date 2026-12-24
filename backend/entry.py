@@ -220,6 +220,71 @@ def count_photos(waypoints: list, annotations: list) -> int:
                 total += len(item["images"])
     return total
 
+
+def xml_escape(text: str) -> str:
+    return (
+        str(text or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def _replace_section_name_and_desc(section_body: str, title: str, description: str) -> str:
+    escaped_title = xml_escape(title)
+    escaped_desc = xml_escape(description)
+
+    if re.search(r"<name>[\s\S]*?</name>", section_body):
+        updated = re.sub(
+            r"<name>[\s\S]*?</name>",
+            lambda _m: f"<name>{escaped_title}</name>",
+            section_body,
+            count=1,
+        )
+    else:
+        updated = f"\n    <name>{escaped_title}</name>{section_body}"
+
+    if description:
+        if re.search(r"<desc>[\s\S]*?</desc>", updated):
+            updated = re.sub(
+                r"<desc>[\s\S]*?</desc>",
+                lambda _m: f"<desc>{escaped_desc}</desc>",
+                updated,
+                count=1,
+            )
+        else:
+            updated = re.sub(
+                r"(</name>)",
+                lambda m: f"{m.group(1)}\n    <desc>{escaped_desc}</desc>",
+                updated,
+                count=1,
+            )
+    else:
+        updated = re.sub(r"\n?[ \t]*<desc>[\s\S]*?</desc>", "", updated, count=1)
+
+    return updated
+
+
+def update_gpx_xml_metadata(gpx_xml: str, title: str, description: str) -> str:
+    if not gpx_xml:
+        return gpx_xml
+
+    updated = re.sub(
+        r"(<metadata\b[^>]*>)([\s\S]*?)(</metadata>)",
+        lambda m: f"{m.group(1)}{_replace_section_name_and_desc(m.group(2), title, description)}{m.group(3)}",
+        gpx_xml,
+        count=1,
+    )
+    updated = re.sub(
+        r"(<trk\b[^>]*>)([\s\S]*?)(<trkseg\b|</trk>)",
+        lambda m: f"{m.group(1)}{_replace_section_name_and_desc(m.group(2), title, description)}{m.group(3)}",
+        updated,
+        count=1,
+    )
+    return updated
+
 def clean_num(val: float):
     r = round(float(val or 0), 1)
     return int(r) if r.is_integer() else r
@@ -4436,6 +4501,98 @@ class Default(WorkerEntrypoint):
                     "photo_count": photo_count,
                     "distance_km": distance_km,
                     "ascent_m": ascent_m,
+                    "descent_m": extract_descent_m(stats),
+                    "created_at": existing.get("created_at") or "",
+                    "updated_at": updated.get("updated_at") or "",
+                    "is_mine": existing["user_id"] == user["id"],
+                    "can_edit": True,
+                },
+            }
+        )
+
+    async def handle_gpx_patch_record(self, request, record_id: str):
+        user, err = await self.require_member(request)
+        if err:
+            return err
+
+        existing = row_to_dict(
+            await self.env.DB.prepare(
+                """
+                SELECT r.*, u.display_name AS author_name, u.username AS author_username
+                FROM gpx_records r
+                JOIN users u ON u.id = r.user_id
+                WHERE r.id = ?
+                LIMIT 1
+                """
+            ).bind(record_id).first()
+        )
+        if existing is None:
+            return json_response({"ok": False, "error": "找不到這筆軌跡紀錄"}, 404)
+        if user["role"] != "admin" and existing["user_id"] != user["id"]:
+            return json_response({"ok": False, "error": "只有原上傳者或管理者可以修改此紀錄"}, 403)
+
+        body = await read_json_body(request)
+        if body is None:
+            return json_response({"ok": False, "error": "請求格式錯誤"}, 400)
+
+        title = str(body.get("title", "")).strip()
+        description = str(body.get("description", "")).strip()[:1000]
+
+        if not (1 <= len(title) <= 100):
+            return json_response({"ok": False, "error": "路線名稱需為 1～100 字"}, 400)
+
+        await self.env.DB.prepare(
+            """
+            UPDATE gpx_records
+            SET title = ?, description = ?, updated_at = datetime('now', '+8 hours')
+            WHERE id = ?
+            """
+        ).bind(title, description, record_id).run()
+
+        # 同步更新 R2 內 GPX XML 的路線名稱與備註，確保直接下載 .gpx 時也反映最新資訊
+        bucket = self.get_media_bucket()
+        if bucket is not None and existing.get("gpx_r2_key"):
+            try:
+                gpx_obj = await bucket.get(existing["gpx_r2_key"])
+                if not is_nullish(gpx_obj):
+                    raw_xml = str(await gpx_obj.text())
+                    next_xml = update_gpx_xml_metadata(raw_xml, title, description)
+                    if next_xml and next_xml != raw_xml:
+                        await bucket.put(
+                            existing["gpx_r2_key"],
+                            next_xml,
+                            to_js_obj(
+                                {
+                                    "httpMetadata": {
+                                        "contentType": "application/gpx+xml; charset=utf-8"
+                                    }
+                                }
+                            ),
+                        )
+            except Exception:
+                pass
+
+        updated = row_to_dict(
+            await self.env.DB.prepare(
+                "SELECT updated_at FROM gpx_records WHERE id = ? LIMIT 1"
+            ).bind(record_id).first()
+        ) or {}
+        stats = safe_json_loads(existing.get("stats_json"), {})
+
+        return json_response(
+            {
+                "ok": True,
+                "record": {
+                    "id": record_id,
+                    "user_id": existing["user_id"],
+                    "title": title,
+                    "description": description,
+                    "author_name": existing.get("author_name") or "未知會員",
+                    "author_username": existing.get("author_username") or "",
+                    "stats": stats,
+                    "photo_count": int(existing.get("photo_count") or 0),
+                    "distance_km": float(existing.get("distance_km") or 0),
+                    "ascent_m": float(existing.get("ascent_m") or 0),
                     "descent_m": extract_descent_m(stats),
                     "created_at": existing.get("created_at") or "",
                     "updated_at": updated.get("updated_at") or "",
@@ -8989,6 +9146,8 @@ class Default(WorkerEntrypoint):
                     return await self.handle_gpx_get_record(request, record_id)
                 if method == "PUT":
                     return await self.handle_gpx_update_record(request, record_id)
+                if method == "PATCH":
+                    return await self.handle_gpx_patch_record(request, record_id)
                 if method == "DELETE":
                     return await self.handle_gpx_delete_record(request, record_id)
         # TOPO 剖面圖共享紀錄庫

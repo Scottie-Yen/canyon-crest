@@ -1031,7 +1031,7 @@
                     x="0"
                     :y="17 + wf.anchorLines.length * 15"
                     :text-anchor="wf.infoAnchor"
-                    fill="#7c3aed"
+                    :fill="wf.hasDualRappelLines ? '#475569' : '#7c3aed'"
                     font-size="11"
                     font-weight="600"
                     font-family="sans-serif"
@@ -2033,7 +2033,11 @@ const pages = computed(() => {
         relayDots.push({
           x: pt.x,
           y: pt.y,
-          stroke: rl.category === 'natural' ? '#15803d' : '#7c3aed',
+          stroke: hasDualRappelLines
+            ? '#7c3aed'
+            : rl.category === 'natural'
+              ? '#15803d'
+              : '#7c3aed',
         })
       })
     }
@@ -2071,6 +2075,13 @@ const pages = computed(() => {
       fill: '#0f766e',
     }))
 
+    const resolveStationLineColor = (anc) => {
+      if (hasDualRappelLines && anc.category !== 'walk') {
+        return Array.isArray(anc.relays) && anc.relays.length > 0 ? '#7c3aed' : '#ea580c'
+      }
+      return getAnchorTextColor(anc.category)
+    }
+
     const stationLines = isBypass
       ? [{ text: `高繞（${bypassSideLabel}）`, fill: '#15803d' }]
       : effectiveAnchors.length === 0
@@ -2084,7 +2095,7 @@ const pages = computed(() => {
             ]
           : effectiveAnchors.map((a) => ({
               text: `${a.side} ${formatAnchorCoreText(a, heightMeters, hasDualRappelLines)}`,
-              fill: getAnchorTextColor(a.category),
+              fill: resolveStationLineColor(a),
             }))
 
     // 行進順序：先 HandLine（HL 進站）→ 再主工作站／通過方式
@@ -2188,6 +2199,7 @@ const pages = computed(() => {
       anchorSubText,
       anchorLines,
       isMultiInfo,
+      hasDualRappelLines,
       techText,
       note: item.note,
       noteY,

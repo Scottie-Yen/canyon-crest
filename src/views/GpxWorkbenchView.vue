@@ -33,13 +33,11 @@ const isProcessing = ref(false)
 const batchProgressText = ref('')
 const modalPhotoProgressText = ref('')
 const deletingCloudId = ref('')
-const isSavingBasicInfo = ref(false)
 const isSavingQuickEdit = ref(false)
 const isBusy = computed(
   () =>
     isProcessing.value ||
     isSavingCloud.value ||
-    isSavingBasicInfo.value ||
     isSavingQuickEdit.value ||
     Boolean(deletingCloudId.value),
 )
@@ -95,7 +93,7 @@ function handleWorkbenchKeydown(event) {
     isModalOpen.value = false
   } else if (isHistoryOpen.value) {
     isHistoryOpen.value = false
-  } else if (isEditingBasicInfo.value && !isSavingBasicInfo.value) {
+  } else if (isEditingBasicInfo.value) {
     cancelEditingBasicInfo()
   }
 }
@@ -485,7 +483,6 @@ function startEditingBasicInfo() {
 }
 
 function cancelEditingBasicInfo() {
-  if (isSavingBasicInfo.value) return
   isEditingBasicInfo.value = false
 }
 
@@ -499,46 +496,7 @@ function applyBasicInfoLocal() {
   gpxData.value.name = trimmedName
   gpxData.value.description = basicInfoDraftDescription.value.trim().slice(0, 1000)
   isEditingBasicInfo.value = false
-  showToast('已更新路線基本資訊（匯出或儲存至雲端時將一併套用）')
-}
-
-async function saveBasicInfoToCloud() {
-  if (!gpxData.value || !currentCloudRecord.value?.can_edit || isGuest.value) return
-  const trimmedName = basicInfoDraftName.value.trim()
-  if (!trimmedName) {
-    alert('請輸入路線名稱')
-    return
-  }
-  const trimmedDescription = basicInfoDraftDescription.value.trim().slice(0, 1000)
-
-  errorMessage.value = ''
-  clearToast()
-  isSavingBasicInfo.value = true
-  try {
-    const res = await fetch(
-      `/api/gpx/records/${encodeURIComponent(currentCloudRecord.value.id)}`,
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({
-          title: trimmedName,
-          description: trimmedDescription,
-        }),
-      },
-    )
-    const data = await parseJsonSafe(res)
-    if (!res.ok || !data.ok || !data.record) {
-      throw new Error(data.error || '更新雲端基本資訊失敗')
-    }
-    syncUpdatedCloudBasicInfo(data.record)
-    isEditingBasicInfo.value = false
-    showToast(`已更新雲端路線基本資訊「${data.record.title}」`)
-  } catch (err) {
-    errorMessage.value = err.message || '更新雲端基本資訊失敗'
-  } finally {
-    isSavingBasicInfo.value = false
-  }
+  showToast('已更新路線基本資訊（可由右側工具列更新雲端或匯出）')
 }
 
 function openQuickEditCloudModal(rec) {
@@ -2186,8 +2144,8 @@ onBeforeUnmount(() => {
               <strong class="history-card-title">{{ rec.title }}</strong>
               <span class="author-tag">👤 {{ rec.author_name }}</span>
             </div>
-            <p v-if="rec.description" class="history-card-desc">
-              {{ rec.description }}
+            <p class="history-card-desc" :title="rec.description || undefined">
+              {{ rec.description || '\u00A0' }}
             </p>
             <div class="history-card-meta">
               <span>📏 {{ rec.distance_km }} km</span>
@@ -2285,8 +2243,8 @@ onBeforeUnmount(() => {
               type="text"
               class="text-input"
               maxlength="100"
-              :disabled="isSavingBasicInfo"
               placeholder="輸入路線名稱（例如：2026/12/18 風美溪溪降完整軌跡）"
+              @keyup.enter="applyBasicInfoLocal"
             />
           </div>
 
@@ -2300,7 +2258,6 @@ onBeforeUnmount(() => {
               v-model="basicInfoDraftDescription"
               rows="3"
               maxlength="1000"
-              :disabled="isSavingBasicInfo"
               placeholder="記錄這次行程日期、水量狀況、固定點／繩長建議或撤退資訊..."
             ></textarea>
           </div>
@@ -2309,37 +2266,16 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn-secondary"
-              :disabled="isSavingBasicInfo"
               @click="cancelEditingBasicInfo"
             >
               取消
             </button>
-            <template v-if="currentCloudRecord?.can_edit && !isGuest">
-              <button
-                type="button"
-                class="btn-secondary"
-                :disabled="isSavingBasicInfo"
-                @click="applyBasicInfoLocal"
-              >
-                僅套用於本機
-              </button>
-              <button
-                type="button"
-                class="btn-primary"
-                :disabled="isSavingBasicInfo"
-                @click="saveBasicInfoToCloud"
-              >
-                {{ isSavingBasicInfo ? '更新雲端中...' : '☁️ 套用並更新雲端' }}
-              </button>
-            </template>
             <button
-              v-else
               type="button"
               class="btn-primary"
-              :disabled="isSavingBasicInfo"
               @click="applyBasicInfoLocal"
             >
-              套用變更
+              確定
             </button>
           </div>
         </div>
@@ -2736,8 +2672,8 @@ onBeforeUnmount(() => {
               <span class="author-tag">👤 {{ rec.author_name }}</span>
             </div>
 
-            <p v-if="rec.description" class="history-card-desc">
-              {{ rec.description }}
+            <p class="history-card-desc" :title="rec.description || undefined">
+              {{ rec.description || '\u00A0' }}
             </p>
 
             <div class="history-card-meta">
@@ -3842,10 +3778,11 @@ onBeforeUnmount(() => {
   font-size: 0.82rem;
   color: #475569;
   line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  height: 1.45em;
+  min-height: 1.45em;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .history-card-meta {
@@ -3862,6 +3799,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  margin-top: auto;
   padding-top: 6px;
   border-top: 1px dashed #cbd5e1;
 }

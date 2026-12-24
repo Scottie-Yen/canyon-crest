@@ -745,6 +745,45 @@
                 </g>
               </g>
 
+              <!-- HandLine（HL 進站保護線：安全處固定點 → 崖頂主工作站） -->
+              <g v-if="wf.handlineGraphic">
+                <circle
+                  :cx="wf.handlineGraphic.startX"
+                  :cy="wf.handlineGraphic.y"
+                  r="2.8"
+                  fill="#ffffff"
+                  stroke="#0f766e"
+                  stroke-width="1.8"
+                />
+                <path
+                  :d="wf.handlineGraphic.path"
+                  fill="none"
+                  stroke="#0d9488"
+                  stroke-width="1.8"
+                  stroke-dasharray="4 3"
+                  stroke-linecap="round"
+                />
+                <polygon
+                  :points="`${wf.handlineGraphic.arrowX + 3},${wf.handlineGraphic.arrowY} ${
+                    wf.handlineGraphic.arrowX - 3
+                  },${wf.handlineGraphic.arrowY - 3} ${wf.handlineGraphic.arrowX - 3},${
+                    wf.handlineGraphic.arrowY + 3
+                  }`"
+                  fill="#0d9488"
+                />
+                <text
+                  :x="wf.handlineGraphic.midX"
+                  :y="wf.handlineGraphic.y - 6"
+                  text-anchor="middle"
+                  fill="#0f766e"
+                  font-size="9.5"
+                  font-weight="700"
+                  font-family="sans-serif"
+                >
+                  {{ wf.handlineGraphic.label }}
+                </text>
+              </g>
+
               <!-- 橫移進站保護線（先橫移接近垂降工作站，再進行垂降） -->
               <g v-if="wf.traverseLine">
                 <circle
@@ -920,9 +959,9 @@
                   </tspan>
                 </text>
 
-                <!-- 單組固定點／無固定點／高繞：沿用極簡單行排版 -->
+                <!-- 單組固定點（無 HL）／無固定點／高繞：沿用極簡單行排版 -->
                 <text
-                  v-if="wf.anchorLines.length <= 1"
+                  v-if="!wf.isMultiInfo"
                   x="0"
                   y="17"
                   :text-anchor="wf.infoAnchor"
@@ -937,7 +976,7 @@
                   </tspan>
                 </text>
 
-                <!-- 多岸別固定點：各岸別依序分列，人工藍色／天然綠色一目了然 -->
+                <!-- 含 HandLine 或多岸別固定點：依進站順序分列（HL 藍綠色 → 主站藍／綠／琥珀 → 技術紫色） -->
                 <template v-else>
                   <text
                     v-for="(aLine, alIdx) in wf.anchorLines"
@@ -1287,6 +1326,35 @@ function formatAnchorCoreText(anc) {
     return `步行·${anc.detail || '下切'}`
   }
   return `人工${anc.detail || '雙點'}`
+}
+
+/**
+ * 取得瀑布 HandLine（HL 進站保護線）清單
+ */
+function getEffectiveHandlines(wf) {
+  if (!Array.isArray(wf?.handlines)) return []
+  return wf.handlines
+    .filter((h) => h && h.category !== 'none')
+    .map((h) => {
+      const category = h.category === 'natural' ? 'natural' : 'artificial'
+      const parsedLen = Number(h.length)
+      return {
+        side: ['左岸', '中間', '右岸'].includes(h.side) ? h.side : '左岸',
+        category,
+        detail: h.detail || (category === 'natural' ? '繞樹' : '單點'),
+        length: Number.isFinite(parsedLen) && parsedLen > 0 ? Math.round(parsedLen) : 0,
+      }
+    })
+}
+
+/**
+ * 格式化單筆 HandLine 顯示文字（例：HL 5m · 左岸 人工單點）
+ */
+function formatHandlineLineText(hl) {
+  const core =
+    hl.category === 'natural' ? `天然·${hl.detail || '繞樹'}` : `人工${hl.detail || '單點'}`
+  const prefix = hl.length > 0 ? `HL ${hl.length}m` : 'HL'
+  return `${prefix} · ${hl.side} ${core}`
 }
 
 /**
@@ -1674,9 +1742,18 @@ const pages = computed(() => {
     const wfTitle =
       subPitchLabels.length > 0 ? `W${wfCounter} ${subPitchLabels.join('・')}` : `W${wfCounter}`
     const heightMeters = Math.max(1, Number(item.height) || 1)
+    const effectiveAnchors = isBypass ? [] : getEffectiveAnchors(item)
+    const effectiveHandlines = isBypass ? [] : getEffectiveHandlines(item)
+    const hasHandline = effectiveHandlines.length > 0
+    const anchorIcons = isBypass ? [] : buildAnchorIcons(effectiveAnchors)
+    const leftIconPad = Math.abs(anchorIcons.reduce((m, ic) => Math.min(m, ic.dx), 0))
     // 平衡瀑高縮放（44px ~ 116px），讓陡峭路線在單張紙面上充分往右展開再換頁
     const dropPx = Math.max(44, Math.min(116, 30 + heightMeters * 2.3))
-    const traverseW = isTraverse ? 48 : 0
+    const traverseW = isTraverse
+      ? 48 + leftIconPad
+      : hasHandline
+        ? 46 + leftIconPad
+        : 0
     const dropWallDx =
       item.shape === 'vegetated-slope'
         ? 80
@@ -1718,12 +1795,13 @@ const pages = computed(() => {
     let soilAccentPath = ''
     let sWaterPath = ''
     let traverseLine = null
+    let handlineGraphic = null
 
     if (isTraverse) {
       // 先繪製水平橫移岩階，再銜接垂降段
       current.pathCommands.push(`L ${dropStartX} ${lipY}`)
       const tStartX = lipX + 5
-      const tEndX = dropStartX - 3
+      const tEndX = Math.max(tStartX + 18, dropStartX - 3 - leftIconPad)
       const tY = lipY - 8
       const tMidX = (tStartX + tEndX) / 2
       traverseLine = {
@@ -1733,6 +1811,23 @@ const pages = computed(() => {
         path: `M ${tStartX} ${tY} Q ${tMidX} ${tY + 4}, ${tEndX} ${tY}`,
         arrowX: tEndX - 2,
         arrowY: tY + 0.5,
+      }
+    } else if (hasHandline) {
+      // 設有 HandLine（HL）：先繪製進站保護岩階與藍綠色 HL 虛線連往主工作站
+      current.pathCommands.push(`L ${dropStartX} ${lipY}`)
+      const hStartX = lipX + 5
+      const hEndX = Math.max(hStartX + 18, dropStartX - 3 - leftIconPad)
+      const hY = lipY - 8
+      const hMidX = (hStartX + hEndX) / 2
+      const firstLen = effectiveHandlines.find((h) => h.length > 0)?.length || 0
+      handlineGraphic = {
+        startX: hStartX,
+        y: hY,
+        midX: hMidX,
+        label: firstLen > 0 ? `HL ${firstLen}m` : 'HL',
+        path: `M ${hStartX} ${hY} Q ${hMidX} ${hY + 4}, ${hEndX} ${hY}`,
+        arrowX: hEndX - 2,
+        arrowY: hY + 0.5,
       }
     }
 
@@ -1850,7 +1945,6 @@ const pages = computed(() => {
 
     const showRappelLine = !isBypass && (item.techTags || []).includes('垂降')
     const bypassSideLabel = item.bypassSide === '右岸' ? '右岸' : '左岸'
-    const effectiveAnchors = isBypass ? [] : getEffectiveAnchors(item)
     const uniqueSideShorts = []
     effectiveAnchors.forEach((a) => {
       const s = SIDE_SHORT_MAP[a.side]
@@ -1861,11 +1955,16 @@ const pages = computed(() => {
       : uniqueSideShorts.join('/')
     const shapeLabel = SHAPE_LABEL_MAP[item.shape] || ''
 
-    const anchorLines = isBypass
+    const handlineLines = effectiveHandlines.map((hl) => ({
+      text: formatHandlineLineText(hl),
+      fill: '#0f766e',
+    }))
+
+    const stationLines = isBypass
       ? [{ text: `高繞（${bypassSideLabel}）`, fill: '#15803d' }]
       : effectiveAnchors.length === 0
         ? [{ text: '無固定點', fill: '#64748b' }]
-        : effectiveAnchors.length === 1
+        : effectiveAnchors.length === 1 && handlineLines.length === 0
           ? [
               {
                 text: formatAnchorCoreText(effectiveAnchors[0]),
@@ -1877,20 +1976,22 @@ const pages = computed(() => {
               fill: getAnchorTextColor(a.category),
             }))
 
+    // 行進順序：先 HandLine（HL 進站）→ 再主工作站／通過方式
+    const anchorLines = [...handlineLines, ...stationLines]
+
     const anchorSubText = anchorLines.map((l) => l.text).join(' ｜ ')
     const displayTechTags = isBypass
       ? []
       : (item.techTags || []).filter((t) => !(isRelay && t === '中繼站') && !(isTraverse && t === '橫移'))
     const techText = displayTechTags.join(' / ')
-    const anchorX = dropStartX + (isTraverse ? 6 : 10)
-    const anchorIcons = isBypass ? [] : buildAnchorIcons(effectiveAnchors)
+    const anchorX = dropStartX + (isTraverse || hasHandline ? 6 : 10)
 
-    // 計算資訊列總行數與高度（單組固定點維持精簡 2~3 行；多岸別依岸別分列）
-    const isMultiAnchor = anchorLines.length > 1
-    const noteY = isMultiAnchor
+    // 計算資訊列總行數與高度（單組且無 HL 維持精簡 2~3 行；含 HL 或多岸別依序分列）
+    const isMultiInfo = anchorLines.length > 1 || handlineLines.length > 0
+    const noteY = isMultiInfo
       ? 17 + (anchorLines.length + (techText ? 1 : 0)) * 15 + 1
       : 33
-    const lastLineOffsetY = isMultiAnchor
+    const lastLineOffsetY = isMultiInfo
       ? item.note
         ? noteY
         : techText
@@ -1906,7 +2007,7 @@ const pages = computed(() => {
       estimateVisualTextWidth(`${wfTitle} · ${heightMeters}m`, 14) +
       (sideShort ? estimateVisualTextWidth(` (${sideShort})`, 12.5) : 0) +
       (shapeLabel ? estimateVisualTextWidth(` ${shapeLabel}`, 11) : 0)
-    const anchorMaxW = isMultiAnchor
+    const anchorMaxW = isMultiInfo
       ? Math.max(
           ...anchorLines.map((l) => estimateVisualTextWidth(l.text, 11)),
           techText ? estimateVisualTextWidth(techText, 11) : 0,
@@ -1959,6 +2060,7 @@ const pages = computed(() => {
       bypassLine,
       shapeLabel,
       traverseLine,
+      handlineGraphic,
       wallDecors,
       soilAccentPath,
       sWaterPath,
@@ -1969,6 +2071,7 @@ const pages = computed(() => {
       sideShort,
       anchorSubText,
       anchorLines,
+      isMultiInfo,
       techText,
       note: item.note,
       noteY,

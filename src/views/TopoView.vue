@@ -355,10 +355,85 @@
               </label>
             </div>
 
-            <!-- 多岸別固定點／通過方式清單（高繞不顯示，支援左岸／中間／右岸各自獨立設定） -->
-            <div v-if="item.shape !== 'bypass'" class="anchors-box">
+            <!-- 1. HandLine（HL 進站保護線，高繞不顯示，依進站順序置於主工作站上方） -->
+            <div v-if="item.shape !== 'bypass'" class="anchors-box handline-box">
               <div class="anchors-box-header">
-                <span class="field-label">固定點／通過方式設定（面朝下游，可新增左／中／右岸各別設定）</span>
+                <span class="field-label handline-label">HandLine</span>
+                <button
+                  type="button"
+                  class="btn-add-anchor btn-add-handline"
+                  @click="addWaterfallHandline(item)"
+                >
+                  ＋ 新增 HL
+                </button>
+              </div>
+
+              <div v-if="item.handlines.length > 0" class="anchors-list">
+                <div
+                  v-for="(hl, hlIdx) in item.handlines"
+                  :key="item.id + '-hl-' + hlIdx"
+                  class="anchor-row"
+                >
+                  <select
+                    v-model="hl.side"
+                    class="select-input anchor-select"
+                    aria-label="HL 岸別"
+                  >
+                    <option value="左岸">左岸</option>
+                    <option value="中間">中間</option>
+                    <option value="右岸">右岸</option>
+                  </select>
+
+                  <select
+                    v-model="hl.category"
+                    class="select-input anchor-select"
+                    aria-label="HL 固定點類型"
+                    @change="handleHandlineCategoryChange(hl)"
+                  >
+                    <option value="artificial">人工固定點</option>
+                    <option value="natural">天然固定點</option>
+                  </select>
+
+                  <select
+                    v-model="hl.detail"
+                    class="select-input anchor-select"
+                    :aria-label="hl.category === 'natural' ? 'HL 架設方式' : 'HL 點位數量'"
+                  >
+                    <option
+                      v-for="opt in getAnchorDetailOptions(hl.category)"
+                      :key="opt"
+                      :value="opt"
+                    >
+                      {{ opt }}
+                    </option>
+                  </select>
+
+                  <input
+                    v-model="hl.length"
+                    type="number"
+                    min="1"
+                    max="100"
+                    class="text-input hl-length-input"
+                    aria-label="HL 長度 (m)"
+                    placeholder="長度 m (選填)"
+                  />
+
+                  <button
+                    type="button"
+                    class="btn-remove-anchor"
+                    title="移除此 HL"
+                    @click="removeWaterfallHandline(item, hlIdx)"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. 主工作站固定點／通過方式清單（核心項目，以淺藍重點框強調） -->
+            <div v-if="item.shape !== 'bypass'" class="anchors-box main-anchors-box">
+              <div class="anchors-box-header">
+                <span class="field-label main-anchors-label">固定點／通過方式設定</span>
                 <button
                   type="button"
                   class="btn-add-anchor"
@@ -435,14 +510,14 @@
 
             <template v-if="item.shape !== 'bypass'">
               <div class="field-block">
-                <span class="field-label">架站／垂降技術標註（可複選）</span>
+                <span class="field-label">架站／垂降技術標註</span>
                 <div class="chip-group">
                   <button
                     v-for="tag in TECH_TAG_OPTIONS"
                     :key="item.id + '-tech-' + tag"
                     type="button"
                     :class="['toggle-chip purple', { active: item.techTags.includes(tag) }]"
-                    @click="toggleArrayItem(item.techTags, tag)"
+                    @click="selectSingleTechTag(item, tag)"
                   >
                     {{ tag }}
                   </button>
@@ -1125,6 +1200,19 @@ function sanitizeAnchorItem(raw) {
 }
 
 /**
+ * 清理單筆 HandLine（HL 進站保護線）物件
+ */
+function sanitizeHandlineItem(raw) {
+  const side = ['左岸', '中間', '右岸'].includes(raw?.side) ? raw.side : '左岸'
+  const category = raw?.category === 'natural' ? 'natural' : 'artificial'
+  const allowed = getAnchorDetailOptions(category)
+  const detail = allowed.includes(raw?.detail) ? raw.detail : allowed[0]
+  const parsedLen = Number(raw?.length)
+  const length = Number.isFinite(parsedLen) && parsedLen > 0 ? Math.round(parsedLen) : ''
+  return { side, category, detail, length }
+}
+
+/**
  * 同步第一筆固定點至舊欄位（anchorSide / anchorCategory / anchorDetail），維持 100% 向下相容
  */
 function syncLegacyAnchorFields(wf) {
@@ -1141,7 +1229,7 @@ function syncLegacyAnchorFields(wf) {
 }
 
 /**
- * 建立一筆「瀑布」節點物件（支援多岸別固定點，可獨立隱藏）
+ * 建立一筆「瀑布」節點物件（支援多岸別固定點與 HandLine，可獨立隱藏）
  */
 function createWaterfallNode(height = 15, overrides = {}) {
   const fallbackCategory = overrides.anchorCategory || 'artificial'
@@ -1166,6 +1254,10 @@ function createWaterfallNode(height = 15, overrides = {}) {
       ? []
       : [sanitizeAnchorItem({ side: fallbackSide, category: fallbackCategory, detail: fallbackDetail })]
 
+  const handlines = Array.isArray(overrides.handlines)
+    ? overrides.handlines.filter(Boolean).map((h) => sanitizeHandlineItem(h))
+    : []
+
   const node = {
     id: generateNodeId('wf'),
     type: 'waterfall',
@@ -1178,12 +1270,14 @@ function createWaterfallNode(height = 15, overrides = {}) {
     anchorCategory: fallbackCategory,
     anchorDetail: fallbackDetail,
     anchors,
+    handlines,
     techTags: ['垂降'],
     baseWaterDepth: 'dry',
     baseHazards: [],
     note: '',
     ...overrides,
     anchors,
+    handlines,
   }
   syncLegacyAnchorFields(node)
   return node
@@ -1496,6 +1590,40 @@ function removeWaterfallAnchor(wf, idx) {
 }
 
 /**
+ * 切換 HandLine 固定點類型時自動重設細項
+ */
+function handleHandlineCategoryChange(hl) {
+  const options = getAnchorDetailOptions(hl.category)
+  if (!options.includes(hl.detail)) {
+    hl.detail = options[0]
+  }
+}
+
+/**
+ * 為瀑布新增一組 HandLine（HL 預設同主工作站岸別、人工單點）
+ */
+function addWaterfallHandline(wf) {
+  if (!Array.isArray(wf.handlines)) {
+    wf.handlines = []
+  }
+  const defaultSide = wf.anchors?.[0]?.side || '左岸'
+  wf.handlines.push({
+    side: defaultSide,
+    category: 'artificial',
+    detail: '單點',
+    length: '',
+  })
+}
+
+/**
+ * 移除指定索引的 HandLine
+ */
+function removeWaterfallHandline(wf, idx) {
+  if (!Array.isArray(wf.handlines)) return
+  wf.handlines.splice(idx, 1)
+}
+
+/**
  * 格式化單筆固定點／步行摘要文字
  */
 function formatSingleAnchorLabel(anc, includeSeparator = true) {
@@ -1506,6 +1634,17 @@ function formatSingleAnchorLabel(anc, includeSeparator = true) {
         ? `步行(${anc.detail || '下切'})`
         : `人工${anc.detail || '雙點'}`
   return includeSeparator ? `${anc.side}・${detailText}` : `${anc.side} ${detailText}`
+}
+
+/**
+ * 格式化單筆 HandLine 摘要文字
+ */
+function formatSingleHandlineLabel(hl) {
+  const detailText =
+    hl.category === 'natural' ? `天然(${hl.detail || '繞樹'})` : `人工${hl.detail || '單點'}`
+  const lenNum = Number(hl.length)
+  const lenPart = Number.isFinite(lenNum) && lenNum > 0 ? ` ${Math.round(lenNum)}m` : ''
+  return `${hl.side} ${detailText}${lenPart}`
 }
 
 /**
@@ -1529,12 +1668,26 @@ function toggleArrayItem(arr, value) {
 }
 
 /**
- * 產生瀑布收合列上的簡短摘要（支援多岸別固定點 ＋ 瀑底危險）
+ * 瀑布架站／垂降技術標註單選切換（再點一次可取消選取）
+ */
+function selectSingleTechTag(wf, tag) {
+  if (Array.isArray(wf.techTags) && wf.techTags.length === 1 && wf.techTags[0] === tag) {
+    wf.techTags = []
+  } else {
+    wf.techTags = [tag]
+  }
+}
+
+/**
+ * 產生瀑布收合列上的簡短摘要（HandLine ＋ 多岸別固定點 ＋ 瀑底危險）
  */
 function summarizeWaterfall(wf) {
   if (wf.shape === 'bypass') {
     return `高繞（${wf.bypassSide === '右岸' ? '右岸' : '左岸'}）`
   }
+  const hlList = Array.isArray(wf.handlines) ? wf.handlines : []
+  const hlPrefix =
+    hlList.length > 0 ? `HL(${hlList.map(formatSingleHandlineLabel).join('／')}) → ` : ''
   const list = Array.isArray(wf.anchors) ? wf.anchors : []
   let anchorSummary = '無固定點'
   if (list.length === 1) {
@@ -1543,7 +1696,7 @@ function summarizeWaterfall(wf) {
     anchorSummary = list.map((a) => formatSingleAnchorLabel(a, false)).join(' ／ ')
   }
   const hazardText = wf.baseHazards.length > 0 ? ` ｜ ⚠ ${wf.baseHazards.join('、')}` : ''
-  return `${anchorSummary}${hazardText}`
+  return `${hlPrefix}${anchorSummary}${hazardText}`
 }
 
 /**
@@ -1629,6 +1782,10 @@ function normalizeWaterfall(raw) {
       ? []
       : [sanitizeAnchorItem({ side: fallbackSide, category, detail })]
 
+  const handlines = Array.isArray(raw?.handlines)
+    ? raw.handlines.filter(Boolean).map((h) => sanitizeHandlineItem(h))
+    : []
+
   const wasTraverseShape = raw?.shape === 'traverse'
   const rawTechTags = Array.isArray(raw?.techTags) ? [...raw.techTags] : ['垂降']
   if (wasTraverseShape && !rawTechTags.includes('橫移')) {
@@ -1647,6 +1804,7 @@ function normalizeWaterfall(raw) {
     anchorCategory: category,
     anchorDetail: detail,
     anchors,
+    handlines,
     techTags: rawTechTags,
     baseHazards: raw?.shape === 'bypass' ? [] : Array.isArray(raw?.baseHazards) ? raw.baseHazards : [],
     baseWaterDepth:
@@ -3061,5 +3219,40 @@ onBeforeUnmount(() => {
 .btn-remove-anchor:hover {
   background-color: #fef2f2;
   border-color: #f87171;
+}
+
+.main-anchors-box {
+  background-color: #f0f9ff;
+  border-color: #bae6fd;
+}
+
+.main-anchors-label {
+  color: #0369a1;
+  font-weight: 700;
+}
+
+.handline-box {
+  background-color: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+.handline-label {
+  color: #475569;
+}
+
+.btn-add-handline {
+  background-color: #ffffff;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.btn-add-handline:hover {
+  background-color: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.hl-length-input {
+  width: 118px;
 }
 </style>

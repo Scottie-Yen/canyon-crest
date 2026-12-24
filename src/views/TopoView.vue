@@ -8,14 +8,6 @@
         <span v-if="currentCloudRecord" class="cloud-active-badge">
           ☁️ 雲端紀錄・{{ currentCloudRecord.author_name }}（{{ currentCloudRecord.updated_at }}）
         </span>
-        <button
-          v-if="currentCloudRecord"
-          type="button"
-          class="btn-header-new"
-          @click="startNewTopo"
-        >
-          ＋ 開新 TOPO
-        </button>
       </div>
       <p class="page-subtitle">
         自由堆疊「路段」與「瀑布」節點，並可隨時隱藏或調整順序，下方即時產出分頁 TOPO 圖紙
@@ -1692,21 +1684,6 @@ onBeforeUnmount(() => {
   font-weight: 700;
   padding: 3px 10px;
   border-radius: 999px;
-}
-
-.btn-header-new {
-  background-color: #f0fdf4;
-  color: #15803d;
-  border: 1px solid #86efac;
-  font-size: 0.78rem;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-.btn-header-new:hover {
-  background-color: #dcfce7;
 }
 
 .page-title {

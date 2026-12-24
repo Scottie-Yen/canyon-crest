@@ -31,10 +31,55 @@ const errorMessage = ref('')
 const isDragging = ref(false)
 const isProcessing = ref(false)
 const batchProgressText = ref('')
+const modalPhotoProgressText = ref('')
 const deletingCloudId = ref('')
 const isBusy = computed(
   () => isProcessing.value || isSavingCloud.value || Boolean(deletingCloudId.value),
 )
+
+// 手機批次選取照片前的提醒彈窗（可勾選「之後不再顯示」，全站共用設定）
+const PHOTO_TIP_DISMISSED_KEY = 'cc_photo_pick_tip_dismissed_v1'
+const showPhotoTipModal = ref(false)
+const dontShowPhotoTipAgain = ref(false)
+const batchPhotoInputRef = ref(null)
+
+function isPhotoTipDismissed() {
+  try {
+    return localStorage.getItem(PHOTO_TIP_DISMISSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function handleOpenBatchPhotoPicker() {
+  if (isProcessing.value) return
+  if (isPhotoTipDismissed()) {
+    batchPhotoInputRef.value?.click()
+    return
+  }
+  dontShowPhotoTipAgain.value = false
+  showPhotoTipModal.value = true
+}
+
+function confirmPhotoPickTip() {
+  if (dontShowPhotoTipAgain.value) {
+    try {
+      localStorage.setItem(PHOTO_TIP_DISMISSED_KEY, '1')
+    } catch {
+      // 忽略瀏覽器無痕或空間限制
+    }
+  }
+  showPhotoTipModal.value = false
+}
+
+function handleWorkbenchKeydown(event) {
+  if (event.key !== 'Escape') return
+  if (showPhotoTipModal.value) {
+    showPhotoTipModal.value = false
+  } else if (lightboxImages.value.length > 0) {
+    closeLightbox()
+  }
+}
 
 // 多軌跡疊加比對與多日合併狀態（單檔時為空，不影響單軌介面）
 const TRACK_PALETTE = [
@@ -832,8 +877,9 @@ async function appendEditImageFiles(fileList) {
 
   isProcessing.value = true
   try {
-    for (const file of files) {
-      const dataUrl = await convertImageFileToDataUrl(file)
+    for (let i = 0; i < files.length; i += 1) {
+      modalPhotoProgressText.value = `正在處理與轉換照片（${i + 1} / ${files.length}）...`
+      const dataUrl = await convertImageFileToDataUrl(files[i])
       if (dataUrl) {
         editImages.value.push(dataUrl)
       }
@@ -842,6 +888,7 @@ async function appendEditImageFiles(fileList) {
     errorMessage.value = '讀取照片失敗：' + (err.message || '不支援的圖片格式')
   } finally {
     isProcessing.value = false
+    modalPhotoProgressText.value = ''
   }
 }
 
@@ -1474,8 +1521,9 @@ async function appendImageFiles(fileList) {
 
   isProcessing.value = true
   try {
-    for (const file of files) {
-      const dataUrl = await convertImageFileToDataUrl(file)
+    for (let i = 0; i < files.length; i += 1) {
+      modalPhotoProgressText.value = `正在處理與轉換照片（${i + 1} / ${files.length}）...`
+      const dataUrl = await convertImageFileToDataUrl(files[i])
       if (dataUrl) {
         noteImages.value.push(dataUrl)
       }
@@ -1484,6 +1532,7 @@ async function appendImageFiles(fileList) {
     errorMessage.value = '讀取照片失敗：' + (err.message || '不支援的圖片格式')
   } finally {
     isProcessing.value = false
+    modalPhotoProgressText.value = ''
   }
 }
 
@@ -1643,12 +1692,14 @@ async function exportNewZip() {
 
 onMounted(() => {
   fetchCloudRecords()
+  window.addEventListener('keydown', handleWorkbenchKeydown)
 })
 
 onBeforeUnmount(() => {
   if (toastTimer) {
     clearTimeout(toastTimer)
   }
+  window.removeEventListener('keydown', handleWorkbenchKeydown)
 })
 </script>
 
@@ -1751,7 +1802,12 @@ onBeforeUnmount(() => {
         <div class="toolbar-divider"></div>
 
         <!-- 4. 批次匯入照片（自動定位） -->
-        <label :class="['toolbar-btn', 'toolbar-photo', { disabled: isProcessing }]">
+        <button
+          type="button"
+          :class="['toolbar-btn', 'toolbar-photo', { disabled: isProcessing }]"
+          :disabled="isProcessing"
+          @click="handleOpenBatchPhotoPicker"
+        >
           <svg
             class="toolbar-icon"
             viewBox="0 0 24 24"
@@ -1768,16 +1824,18 @@ onBeforeUnmount(() => {
           </svg>
           <span class="mobile-label">照片</span>
           <span class="toolbar-tooltip">批次匯入照片（自動定位）</span>
-          <input
-            key="batch-photo-input"
-            type="file"
-            accept="image/*,.heic,.heif"
-            multiple
-            hidden
-            :disabled="isProcessing"
-            @change="handleBatchPhotoInput"
-          />
-        </label>
+        </button>
+        <input
+          id="gpx-batch-photo-file-input"
+          ref="batchPhotoInputRef"
+          key="batch-photo-input"
+          type="file"
+          accept="image/*,.heic,.heif"
+          multiple
+          hidden
+          :disabled="isProcessing"
+          @change="handleBatchPhotoInput"
+        />
 
         <!-- 5. 匯出純 .gpx -->
         <button
@@ -1834,7 +1892,10 @@ onBeforeUnmount(() => {
       {{ errorMessage }}
     </div>
 
-    <div v-if="batchProgressText" class="progress-banner">⏳ {{ batchProgressText }}</div>
+    <div v-if="batchProgressText" class="progress-banner" role="status" aria-live="polite">
+      <span class="progress-spinner" aria-hidden="true"></span>
+      <span>{{ batchProgressText }}</span>
+    </div>
 
     <!-- 尚未上傳檔案時的拖曳上傳區塊 + 雲端共享歷史紀錄 -->
     <template v-if="!gpxData">
@@ -2584,9 +2645,11 @@ onBeforeUnmount(() => {
               <polyline points="17 8 12 3 7 8" />
               <line x1="12" y1="3" x2="12" y2="15" />
             </svg>
-            <span class="photo-dropzone-title">點擊選擇照片，或將多張圖片拖曳至此</span>
+            <span class="photo-dropzone-title">
+              {{ modalPhotoProgressText || (isProcessing ? '⏳ 正在處理與轉換照片...' : '點擊選擇照片，或將多張圖片拖曳至此') }}
+            </span>
             <span class="photo-dropzone-sub">
-              支援 JPG、PNG、WEBP、iPhone HEIC，可分次持續加入
+              支援 JPG、PNG、WEBP、iPhone HEIC，可分次持續加入（手機建議每次選 20～30 張，按「✓」後請稍候轉檔）
             </span>
           </label>
 
@@ -2617,7 +2680,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 點擊既有航點或標註後跳出的「點位詳情 / 編輯 / 刪除」彈窗 -->
-    <div v-if="viewingItem" class="modal-backdrop" @click.self="closeAnnotationDetail">
+    <div v-if="viewingItem" class="modal-backdrop" @mousedown.self="closeAnnotationDetail">
       <div class="modal-card detail-modal-card">
         <div class="modal-header">
           <div class="modal-title-group">
@@ -2753,9 +2816,11 @@ onBeforeUnmount(() => {
                 @change="handleEditImagesChange"
               />
               <span class="photo-dropzone-title">
-                {{ isProcessing ? '⏳ 正在處理與轉換照片...' : '點擊新增照片，或將圖片拖曳至此' }}
+                {{ modalPhotoProgressText || (isProcessing ? '⏳ 正在處理與轉換照片...' : '點擊新增照片，或將圖片拖曳至此') }}
               </span>
-              <span class="photo-dropzone-sub"> 支援 JPG、PNG、WEBP、iPhone HEIC，可分次補加 </span>
+              <span class="photo-dropzone-sub">
+                支援 JPG、PNG、WEBP、iPhone HEIC，可分次補加（手機建議每次選 20～30 張，按「✓」後請稍候轉檔）
+              </span>
             </label>
 
             <div v-if="editImages.length > 0" class="thumb-grid">
@@ -2788,7 +2853,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 全螢幕照片放大檢視燈箱 -->
-    <div v-if="lightboxImages.length > 0" class="lightbox-backdrop" @click.self="closeLightbox">
+    <div v-if="lightboxImages.length > 0" class="lightbox-backdrop" @mousedown.self="closeLightbox">
       <button type="button" class="lightbox-close" title="關閉預覽" @click="closeLightbox">
         ✕
       </button>
@@ -2818,6 +2883,52 @@ onBeforeUnmount(() => {
         ›
       </button>
     </div>
+
+    <!-- 批次匯入照片前小提醒彈窗（含 iPhone 大量選取說明） -->
+    <Teleport to="body">
+      <div
+        v-if="showPhotoTipModal"
+        class="modal-backdrop photo-tip-backdrop"
+        @mousedown.self="showPhotoTipModal = false"
+      >
+        <div class="modal-card photo-tip-card" role="dialog" aria-modal="true" aria-labelledby="gpx-photo-tip-title">
+          <div class="modal-header">
+            <h3 id="gpx-photo-tip-title">📷 批次匯入照片小提醒</h3>
+            <button type="button" class="btn-close" @click="showPhotoTipModal = false">✕</button>
+          </div>
+
+          <ul class="photo-tip-list">
+            <li>
+              <strong>手機／iPhone 選取大量照片時</strong>：在相簿按下右上角「<strong>✓</strong>」後，手機會先在背景下載並轉換格式，畫面可能停留數十秒沒有動靜，<strong>屬正常處理中，請耐心等候、切勿重複點擊「✓」</strong>。
+            </li>
+            <li>
+              <strong>建議分批選取（每次約 20～30 張）</strong>：轉檔速度最快、最不易造成手機網頁閃退，匯入完成後隨時可再次點選補加。
+            </li>
+            <li>
+              <strong>拍照記得開啟定位（GPS）並使用原圖</strong>：系統會自動讀取 EXIF 座標釘在軌跡上（經通訊軟體壓縮傳送的照片常會遺失 GPS 資訊）。
+            </li>
+          </ul>
+
+          <label class="photo-tip-dismiss">
+            <input v-model="dontShowPhotoTipAgain" type="checkbox" />
+            <span>我知道了，之後不再顯示此提醒</span>
+          </label>
+
+          <div class="modal-footer">
+            <button type="button" class="btn-secondary" @click="showPhotoTipModal = false">
+              取消
+            </button>
+            <label
+              for="gpx-batch-photo-file-input"
+              class="btn-primary photo-tip-pick-btn"
+              @click="confirmPhotoPickTip"
+            >
+              選擇照片開始匯入
+            </label>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -3120,13 +3231,36 @@ onBeforeUnmount(() => {
 }
 
 .progress-banner {
+  position: sticky;
+  top: 12px;
+  z-index: 1250;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   background-color: #f0f9ff;
-  border: 1px solid #bae6fd;
+  border: 1px solid #7dd3fc;
   color: #0369a1;
   padding: 12px 16px;
-  border-radius: 8px;
+  border-radius: 10px;
   font-size: 0.9rem;
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow: 0 8px 20px rgba(2, 132, 199, 0.16);
+}
+
+.progress-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 2.5px solid #bae6fd;
+  border-top-color: #0284c7;
+  flex-shrink: 0;
+  animation: gpx-spin 0.8s linear infinite;
+}
+
+@keyframes gpx-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .dropzone {
@@ -4715,5 +4849,51 @@ textarea:focus {
 
 .page-title-row .page-title {
   margin: 0;
+}
+
+.photo-tip-backdrop {
+  z-index: 2200;
+}
+
+.photo-tip-card {
+  max-width: 480px;
+  width: calc(100% - 24px);
+}
+
+.photo-tip-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 0.9rem;
+  line-height: 1.65;
+  color: #334155;
+}
+
+.photo-tip-list strong {
+  color: #0f172a;
+}
+
+.photo-tip-dismiss {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 0.85rem;
+  color: #475569;
+  cursor: pointer;
+  user-select: none;
+}
+
+.photo-tip-dismiss input {
+  width: 15px;
+  height: 15px;
+  accent-color: #0284c7;
+  cursor: pointer;
+}
+
+.photo-tip-pick-btn {
+  justify-content: center;
 }
 </style>

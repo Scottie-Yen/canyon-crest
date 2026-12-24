@@ -148,8 +148,44 @@ const editorViewMode = ref("split"); // "write" | "split" | "preview"
 const saving = ref(false);
 const deletingId = ref("");
 const uploadingImage = ref(false);
+const uploadingImageProgress = ref("");
+const uploadingImageCount = ref({ done: 0, total: 0 });
 const editorError = ref("");
 const isDragOverEditor = ref(false);
+
+// 手機批次選取圖片前的提醒彈窗（與 GPX 工作台共用 localStorage 偏好）
+const PHOTO_TIP_DISMISSED_KEY = "cc_photo_pick_tip_dismissed_v1";
+const showNotePhotoTipModal = ref(false);
+const dontShowNotePhotoTipAgain = ref(false);
+
+function isNotePhotoTipDismissed() {
+  try {
+    return localStorage.getItem(PHOTO_TIP_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function handleOpenNoteImagePicker() {
+  if (uploadingImage.value) return;
+  if (isNotePhotoTipDismissed()) {
+    imageInputRef.value?.click();
+    return;
+  }
+  dontShowNotePhotoTipAgain.value = false;
+  showNotePhotoTipModal.value = true;
+}
+
+function confirmNotePhotoPickTip() {
+  if (dontShowNotePhotoTipAgain.value) {
+    try {
+      localStorage.setItem(PHOTO_TIP_DISMISSED_KEY, "1");
+    } catch {
+      // 忽略無痕或空間限制
+    }
+  }
+  showNotePhotoTipModal.value = false;
+}
 
 const textareaRef = ref(null);
 const imageInputRef = ref(null);
@@ -1444,9 +1480,14 @@ async function uploadAndInsertImages(fileList) {
   if (!files.length) return;
   editorError.value = "";
   uploadingImage.value = true;
+  uploadingImageCount.value = { done: 0, total: files.length };
+  uploadingImageProgress.value = `準備壓縮並上傳圖片（0 / ${files.length}）...`;
   try {
     const snippets = [];
-    for (const file of files) {
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i];
+      uploadingImageCount.value = { done: i + 1, total: files.length };
+      uploadingImageProgress.value = `正在壓縮並上傳圖片（${i + 1} / ${files.length}）...`;
       if (file.size > 20 * 1024 * 1024) {
         throw new Error(`「${file.name}」超過 20 MB 上限`);
       }
@@ -1472,6 +1513,8 @@ async function uploadAndInsertImages(fileList) {
     editorError.value = err.message || "圖片上傳失敗";
   } finally {
     uploadingImage.value = false;
+    uploadingImageProgress.value = "";
+    uploadingImageCount.value = { done: 0, total: 0 };
   }
 }
 
@@ -1921,6 +1964,7 @@ function handleKeydown(event) {
   if (
     mode.value === "edit" &&
     !groupModalOpen.value &&
+    !showNotePhotoTipModal.value &&
     !lightboxUrl.value &&
     !event.isComposing &&
     (event.ctrlKey || event.metaKey) &&
@@ -1957,6 +2001,8 @@ function handleKeydown(event) {
     shareMemberDropdownOpen.value = false;
   } else if (groupMemberDropdownOpen.value) {
     groupMemberDropdownOpen.value = false;
+  } else if (showNotePhotoTipModal.value) {
+    showNotePhotoTipModal.value = false;
   } else if (lightboxUrl.value) {
     lightboxUrl.value = "";
   } else if (groupModalOpen.value) {
@@ -2673,9 +2719,15 @@ onBeforeUnmount(() => {
               type="button"
               class="md-tool-btn"
               :disabled="uploadingImage"
-              @click="imageInputRef?.click()"
+              @click="handleOpenNoteImagePicker"
             >
-              {{ uploadingImage ? "上傳圖片中..." : "📷 插入圖片" }}
+              {{
+                uploadingImage
+                  ? uploadingImageCount.total > 0
+                    ? `上傳中 ${uploadingImageCount.done}/${uploadingImageCount.total}...`
+                    : "上傳圖片中..."
+                  : "📷 插入圖片"
+              }}
             </button>
             <button
               type="button"
@@ -2686,6 +2738,7 @@ onBeforeUnmount(() => {
               📄 匯入 .md
             </button>
             <input
+              id="tech-note-image-input"
               ref="imageInputRef"
               type="file"
               accept="image/*"
@@ -2724,6 +2777,27 @@ onBeforeUnmount(() => {
             >
               預覽
             </button>
+          </div>
+        </div>
+
+        <!-- 圖片批次壓縮與上傳進度條 -->
+        <div
+          v-if="uploadingImage"
+          class="note-upload-progress"
+          role="status"
+          aria-live="polite"
+        >
+          <div class="note-upload-progress-row">
+            <span class="note-upload-spinner" aria-hidden="true"></span>
+            <span>{{ uploadingImageProgress || "正在壓縮並上傳圖片..." }}</span>
+          </div>
+          <div v-if="uploadingImageCount.total > 0" class="note-upload-track">
+            <div
+              class="note-upload-fill"
+              :style="{
+                width: `${Math.min(100, Math.round((uploadingImageCount.done / uploadingImageCount.total) * 100))}%`
+              }"
+            ></div>
           </div>
         </div>
 
@@ -2980,6 +3054,67 @@ onBeforeUnmount(() => {
           ✕
         </button>
         <img :src="lightboxUrl" alt="放大檢視" class="lightbox-img" />
+      </div>
+    </Teleport>
+
+    <!-- 批次插入圖片前小提醒彈窗（含 iPhone 大量選取說明） -->
+    <Teleport to="body">
+      <div
+        v-if="showNotePhotoTipModal"
+        class="modal-backdrop note-photo-tip-backdrop"
+        @mousedown.self="showNotePhotoTipModal = false"
+      >
+        <div
+          class="note-photo-tip-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="note-photo-tip-title"
+        >
+          <div class="modal-head note-photo-tip-head">
+            <h3 id="note-photo-tip-title" class="modal-title">📷 插入圖片小提醒</h3>
+            <button
+              type="button"
+              class="modal-close-btn"
+              aria-label="關閉視窗"
+              @click="showNotePhotoTipModal = false"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="note-photo-tip-body">
+            <ul class="note-photo-tip-list">
+              <li>
+                <strong>手機／iPhone 一次選取多張圖片時</strong>：在相簿按下右上角「<strong>✓</strong>」後，手機會先在背景下載並轉檔，畫面可能停留數十秒沒有動靜，<strong>屬正常處理中，請耐心等候、切勿重複點擊「✓」</strong>。
+              </li>
+              <li>
+                <strong>建議分批選取（每次約 20～30 張）</strong>：上傳速度最快也最不易閃退，插入後可隨時再次點選補加更多圖片。
+              </li>
+            </ul>
+
+            <label class="note-photo-tip-dismiss">
+              <input v-model="dontShowNotePhotoTipAgain" type="checkbox" />
+              <span>我知道了，之後不再顯示此提醒</span>
+            </label>
+          </div>
+
+          <div class="note-photo-tip-footer">
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              @click="showNotePhotoTipModal = false"
+            >
+              取消
+            </button>
+            <label
+              for="tech-note-image-input"
+              class="btn btn-primary btn-sm note-photo-tip-pick-btn"
+              @click="confirmNotePhotoPickTip"
+            >
+              選擇圖片開始上傳
+            </label>
+          </div>
+        </div>
       </div>
     </Teleport>
 
@@ -5538,5 +5673,134 @@ onBeforeUnmount(() => {
   .notes-toast {
     bottom: 72px;
   }
+}
+
+/* 批次圖片壓縮／上傳進度條 */
+.note-upload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  background-color: #f0f9ff;
+  border-bottom: 1px solid #bae6fd;
+  color: #0369a1;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.note-upload-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-upload-spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 2.5px solid #bae6fd;
+  border-top-color: #0284c7;
+  flex-shrink: 0;
+  animation: note-upload-spin 0.8s linear infinite;
+}
+
+@keyframes note-upload-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.note-upload-track {
+  width: 100%;
+  height: 6px;
+  background-color: #e0f2fe;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.note-upload-fill {
+  height: 100%;
+  background-color: #0284c7;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+/* 批次圖片提醒彈窗 */
+.note-photo-tip-backdrop {
+  z-index: 2600;
+}
+
+.note-photo-tip-card {
+  width: 100%;
+  max-width: 480px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.note-photo-tip-head {
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  align-items: center;
+}
+
+.note-photo-tip-body {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.note-photo-tip-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 0.9rem;
+  line-height: 1.65;
+  color: #334155;
+}
+
+.note-photo-tip-list strong {
+  color: #0f172a;
+}
+
+.note-photo-tip-dismiss {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: #475569;
+  cursor: pointer;
+  user-select: none;
+}
+
+.note-photo-tip-dismiss input {
+  width: 15px;
+  height: 15px;
+  accent-color: #0284c7;
+  cursor: pointer;
+}
+
+.note-photo-tip-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+}
+
+.note-photo-tip-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 </style>

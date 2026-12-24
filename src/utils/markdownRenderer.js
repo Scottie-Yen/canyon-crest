@@ -323,35 +323,83 @@ export function renderSafeMarkdown(markdownText, options = {}) {
       continue;
     }
 
-    // 4. 單行獨立圖片段落（支援 ![說明|240|center](url) 縮放、左／中／右對齊與縮排）
-    const soloImgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
-    if (soloImgMatch && isSafeImageUrl(soloImgMatch[2])) {
-      const imgIdx = ctx.imgIndex++;
-      const imgIndent = getIndentDepth((line.match(/^(\s*)/) || ["", ""])[1]);
-      const indentStyleAttr = buildIndentStyleAttr(imgIndent);
-      const { altText, widthCss, align } = parseImageMeta(soloImgMatch[1]);
-      const isGenericAlt = !altText || /^(image|筆記圖片|screenshot)$/i.test(altText);
-      const alt = escapeHtml(altText || "筆記圖片");
-      const srcUrl = escapeHtml(soloImgMatch[2].trim());
-      const sizeStyle = widthCss
-        ? ` style="width: ${widthCss}; max-width: 100%; max-height: none;"`
-        : "";
-      const caption = !isGenericAlt
-        ? `<figcaption class="md-figcaption">${alt}</figcaption>`
-        : "";
-      const inner = buildEditableImageHtml(
-        imgIdx,
-        srcUrl,
-        alt,
-        sizeStyle,
-        ctx.editableImages,
-        align,
-        true
-      );
-      blocks.push(
-        `<figure class="md-figure md-fig-${align}"${indentStyleAttr}>${inner}${caption}</figure>`
-      );
+    // 4. 獨立圖片行（支援單張或多張相鄰連續圖片自動並排，寬度夠就同行、超出自動換行；空行則強制分行）
+    const parseImageOnlyLine = (rawLine) => {
+      const t = rawLine.trim();
+      if (!t || !t.startsWith("![")) return null;
+      const re = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+      const found = [];
+      let lastEnd = 0;
+      let m;
+      while ((m = re.exec(t)) !== null) {
+        if (t.slice(lastEnd, m.index).trim() !== "") return null;
+        if (!isSafeImageUrl(m[2])) return null;
+        found.push({ metaRaw: m[1], url: m[2].trim() });
+        lastEnd = re.lastIndex;
+      }
+      if (found.length === 0 || t.slice(lastEnd).trim() !== "") return null;
+      return {
+        indent: getIndentDepth((rawLine.match(/^(\s*)/) || ["", ""])[1]),
+        items: found
+      };
+    };
+
+    const firstImgLine = parseImageOnlyLine(line);
+    if (firstImgLine) {
+      const groupIndent = firstImgLine.indent;
+      const groupedItems = [...firstImgLine.items];
       i += 1;
+      while (i < lines.length) {
+        const nextParsed = parseImageOnlyLine(lines[i]);
+        if (!nextParsed || nextParsed.indent !== groupIndent) break;
+        groupedItems.push(...nextParsed.items);
+        i += 1;
+      }
+
+      const indentStyleAttr = buildIndentStyleAttr(groupIndent);
+      const renderedFigures = groupedItems.map(({ metaRaw, url }) => {
+        const imgIdx = ctx.imgIndex++;
+        const { altText, widthCss, align } = parseImageMeta(metaRaw);
+        const isGenericAlt = !altText || /^(image|筆記圖片|screenshot)$/i.test(altText);
+        const alt = escapeHtml(altText || "筆記圖片");
+        const srcUrl = escapeHtml(url);
+        const sizeStyle = widthCss
+          ? ` style="width: ${widthCss}; max-width: 100%; max-height: none;"`
+          : "";
+        const caption = !isGenericAlt
+          ? `<figcaption class="md-figcaption">${alt}</figcaption>`
+          : "";
+        const inner = buildEditableImageHtml(
+          imgIdx,
+          srcUrl,
+          alt,
+          sizeStyle,
+          ctx.editableImages,
+          align,
+          true
+        );
+        return {
+          align,
+          html: `<figure class="md-figure md-fig-${align}"${groupedItems.length === 1 ? indentStyleAttr : ""}>${inner}${caption}</figure>`
+        };
+      });
+
+      if (renderedFigures.length === 1) {
+        blocks.push(renderedFigures[0].html);
+      } else {
+        const allCenter = renderedFigures.every((f) => f.align === "center");
+        const allRight = renderedFigures.every((f) => f.align === "right");
+        const rowAlignCls = allCenter
+          ? " md-fig-row-center"
+          : allRight
+            ? " md-fig-row-right"
+            : "";
+        blocks.push(
+          `<div class="md-figure-row${rowAlignCls}"${indentStyleAttr}>${renderedFigures
+            .map((f) => f.html)
+            .join("")}</div>`
+        );
+      }
       continue;
     }
 
@@ -477,7 +525,7 @@ export function renderSafeMarkdown(markdownText, options = {}) {
         curTrim.startsWith(">") ||
         /^#{1,4}\s+/.test(curTrim) ||
         /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
-        /^!\[([^\]]*)\]\(([^)\s]+)\)$/.test(curTrim) ||
+        /^!\[([^\]]*)\]\(([^)\s]+)\)(?:\s+!\[([^\]]*)\]\(([^)\s]+)\))*$/.test(curTrim) ||
         parseListLine(cur) !== null ||
         (curTrim.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
       ) {

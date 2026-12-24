@@ -1235,7 +1235,7 @@ async function uploadAndInsertImages(fileList) {
       const alt = /^(image|screenshot)$/i.test(rawBase) ? "" : rawBase.slice(0, 40);
       snippets.push(`![${alt}](${data.url})`);
     }
-    const block = `\n${snippets.join("\n\n")}\n`;
+    const block = `\n${snippets.join("\n")}\n`;
     insertAroundSelection(block, "", "");
     showToast(`已上傳並插入 ${snippets.length} 張圖片`);
   } catch (err) {
@@ -1596,7 +1596,13 @@ function handlePreviewPointerDown(event) {
   const maxWidth = Math.max(160, Math.min(1200, Math.round(containerWidth)));
   const align = stage.getAttribute("data-align") || "left";
   const inFigure = Boolean(stage.closest(".md-figure"));
-  const dragMultiplier = inFigure && align === "center" ? 2 : align === "right" ? -1 : 1;
+  const inFigureRow = Boolean(stage.closest(".md-figure-row"));
+  const dragMultiplier =
+    inFigure && !inFigureRow && align === "center"
+      ? 2
+      : inFigure && !inFigureRow && align === "right"
+        ? -1
+        : 1;
   let currentWidth = Math.round(startWidth);
   let moved = false;
 
@@ -3783,6 +3789,30 @@ onBeforeUnmount(() => {
 
 .markdown-body :deep(.md-link:hover) {
   color: #0369a1;
+}
+
+.markdown-body :deep(.md-figure-row) {
+  margin: 14px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.markdown-body :deep(.md-figure-row.md-fig-row-center) {
+  justify-content: center;
+}
+
+.markdown-body :deep(.md-figure-row.md-fig-row-right) {
+  justify-content: flex-end;
+}
+
+.markdown-body :deep(.md-figure-row > .md-figure) {
+  margin: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .markdown-body :deep(.md-figure) {

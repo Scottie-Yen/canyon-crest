@@ -1224,9 +1224,9 @@ function applyQuoteColor(option) {
 
   const lines = block.split("\n");
   const nextLines = lines.map((line, idx) => {
-    let body = line.trim().replace(/^>\s?/, "");
+    let body = line.replace(/^\s*>\s?/, "");
     if (idx === 0) {
-      body = body.replace(/^\[![A-Za-z]+\]\s*/, "");
+      body = body.replace(/^\s*\[![A-Za-z]+\]\s*/, "");
       return `> ${option.tag}${body}`;
     }
     return `> ${body}`;

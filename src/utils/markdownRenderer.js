@@ -96,7 +96,7 @@ function renderInline(rawText, ctx = null) {
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, rawAlt, url) => {
     const cleanUrl = url.trim();
     if (!isSafeImageUrl(cleanUrl)) {
-      return escapeHtml(match);
+      return match;
     }
     const imgIdx = ctx ? ctx.imgIndex++ : 0;
     const { altText, widthCss, align } = parseImageMeta(rawAlt);
@@ -121,7 +121,7 @@ function renderInline(rawText, ctx = null) {
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
     const cleanUrl = url.trim();
     if (!isSafeLinkUrl(cleanUrl)) {
-      return escapeHtml(match);
+      return match;
     }
     return hold(
       `<a href="${escapeHtml(cleanUrl)}" target="_blank" rel="noopener noreferrer" class="md-link">${escapeHtml(label)}</a>`
@@ -444,19 +444,33 @@ export function renderSafeMarkdown(markdownText, options = {}) {
           }
         }
       }
+      // 若重點區塊內有超連結因換行被拆在相鄰兩行 `> ` 之間，先合併成同一行讓超連結正常生效
+      const mergedQuoteLines = [];
+      for (const rawQl of quoteLines) {
+        if (
+          mergedQuoteLines.length > 0 &&
+          /\[[^\]]+\]\(https?:\/\/[^\s)]*$/i.test(mergedQuoteLines[mergedQuoteLines.length - 1].trimEnd())
+        ) {
+          mergedQuoteLines[mergedQuoteLines.length - 1] =
+            mergedQuoteLines[mergedQuoteLines.length - 1].trimEnd() + rawQl.trim();
+        } else {
+          mergedQuoteLines.push(rawQl);
+        }
+      }
+
       // 支援重點區塊內包含多層編號清單、項目符號、核取方塊與一般縮排文字
       const quoteInnerBlocks = [];
       let qi = 0;
-      while (qi < quoteLines.length) {
-        const ql = quoteLines[qi];
+      while (qi < mergedQuoteLines.length) {
+        const ql = mergedQuoteLines[qi];
         if (!ql.trim()) {
           qi += 1;
           continue;
         }
         if (parseListLine(ql)) {
           const qItems = [];
-          while (qi < quoteLines.length) {
-            const parsed = parseListLine(quoteLines[qi]);
+          while (qi < mergedQuoteLines.length) {
+            const parsed = parseListLine(mergedQuoteLines[qi]);
             if (!parsed) break;
             qItems.push(parsed);
             qi += 1;
@@ -481,13 +495,13 @@ export function renderSafeMarkdown(markdownText, options = {}) {
           continue;
         }
         const qTextLines = [];
-        while (qi < quoteLines.length && quoteLines[qi].trim() && !parseListLine(quoteLines[qi])) {
-          const qIndent = getIndentDepth((quoteLines[qi].match(/^(\s*)/) || ["", ""])[1]);
+        while (qi < mergedQuoteLines.length && mergedQuoteLines[qi].trim() && !parseListLine(mergedQuoteLines[qi])) {
+          const qIndent = getIndentDepth((mergedQuoteLines[qi].match(/^(\s*)/) || ["", ""])[1]);
           const qStyle = buildIndentStyleAttr(qIndent);
           qTextLines.push(
             qStyle
-              ? `<div${qStyle}>${renderInline(quoteLines[qi].trim(), ctx)}</div>`
-              : `<div>${renderInline(quoteLines[qi].trim(), ctx)}</div>`
+              ? `<div${qStyle}>${renderInline(mergedQuoteLines[qi].trim(), ctx)}</div>`
+              : `<div>${renderInline(mergedQuoteLines[qi].trim(), ctx)}</div>`
           );
           qi += 1;
         }

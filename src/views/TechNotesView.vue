@@ -626,8 +626,37 @@ function switchScope(scope) {
 }
 
 // ===== 進入新增 / 編輯模式 =====
+function checkLocalDraftExists() {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return false;
+    const d = JSON.parse(raw);
+    if (!d || typeof d !== "object") return false;
+    return Boolean(
+      String(d.title || "").trim() ||
+        String(d.content_md || "").trim() ||
+        String(d.summary || "").trim() ||
+        (Array.isArray(d.tags) && d.tags.length > 0)
+    );
+  } catch {
+    return false;
+  }
+}
+
+const hasLocalDraft = ref(checkLocalDraftExists());
+
 function saveLocalDraft() {
   if (mode.value !== "edit" || editor.id) return;
+  const hasContent = Boolean(
+    editor.title.trim() ||
+      editor.content_md.trim() ||
+      editor.summary.trim() ||
+      editor.tags.length > 0
+  );
+  if (!hasContent) {
+    clearLocalDraft();
+    return;
+  }
   try {
     localStorage.setItem(
       DRAFT_STORAGE_KEY,
@@ -642,6 +671,7 @@ function saveLocalDraft() {
         shared_group_ids: editor.shared_group_ids
       })
     );
+    hasLocalDraft.value = true;
   } catch {
     // ignore quota errors
   }
@@ -653,6 +683,7 @@ function clearLocalDraft() {
   } catch {
     // ignore
   }
+  hasLocalDraft.value = false;
 }
 
 async function startCreateNote() {
@@ -2976,8 +3007,11 @@ onBeforeUnmount(() => {
             <line x1="12" y1="18" x2="12" y2="12" />
             <line x1="9" y1="15" x2="15" y2="15" />
           </svg>
-          <span class="mobile-label">新增</span>
-          <span class="toolbar-tooltip">新增技術筆記</span>
+          <span v-if="hasLocalDraft" class="toolbar-draft-dot" aria-hidden="true"></span>
+          <span class="mobile-label">{{ hasLocalDraft ? "繼續編輯" : "新增" }}</span>
+          <span class="toolbar-tooltip">
+            {{ hasLocalDraft ? "繼續編輯筆記" : "新增技術筆記" }}
+          </span>
         </button>
 
         <!-- 2. 常用分享群組管理（遊客隱藏） -->
@@ -5351,6 +5385,18 @@ onBeforeUnmount(() => {
   font-weight: 700;
   line-height: 14px;
   text-align: center;
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
+}
+
+.toolbar-draft-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background-color: #f59e0b;
   border: 2px solid #ffffff;
   box-sizing: border-box;
 }

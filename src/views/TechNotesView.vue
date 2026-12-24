@@ -177,6 +177,9 @@ const groupsLoaded = ref(false);
 const shareMemberSearch = ref("");
 const shareMemberDropdownOpen = ref(false);
 const MAX_MEMBER_SUGGESTIONS = 8;
+const tagDropdownOpen = ref(false);
+const tagActiveIndex = ref(-1);
+const MAX_TAG_SUGGESTIONS = 8;
 
 // ===== 群組管理彈窗 =====
 const groupModalOpen = ref(false);
@@ -300,6 +303,67 @@ const memberById = computed(() => {
   const m = new Map();
   for (const u of allMembers.value) m.set(u.id, u);
   return m;
+});
+
+// 彙整全站可見筆記（優先自己的筆記）已出現過的標籤供自動補全使用
+const existingTagStats = computed(() => {
+  const map = new Map();
+  for (const n of notes.value) {
+    if (!Array.isArray(n.tags)) continue;
+    for (const rawTag of n.tags) {
+      const name = String(rawTag || "").trim();
+      if (!name) continue;
+      const cur = map.get(name) || { name, count: 0, mineCount: 0 };
+      cur.count += 1;
+      if (n.is_mine) cur.mineCount += 1;
+      map.set(name, cur);
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      b.mineCount - a.mineCount ||
+      b.count - a.count ||
+      a.name.localeCompare(b.name, "zh-Hant")
+  );
+});
+
+// 取得目前正在輸入的最後一段標籤關鍵字（支援以逗號／頓號／空白連續輸入）
+const activeTagQuery = computed(() => {
+  const raw = String(editor.tagInput || "");
+  const parts = raw.split(/[,，、\s]+/);
+  return (parts[parts.length - 1] || "").trim();
+});
+
+const filteredTagSuggestions = computed(() => {
+  const kw = activeTagQuery.value.toLowerCase();
+  const chosen = new Set(editor.tags);
+  const candidates = existingTagStats.value.filter((t) => !chosen.has(t.name));
+  if (!kw) return candidates;
+  const startsWith = [];
+  const includes = [];
+  for (const item of candidates) {
+    const low = item.name.toLowerCase();
+    if (low.startsWith(kw)) {
+      startsWith.push(item);
+    } else if (low.includes(kw)) {
+      includes.push(item);
+    }
+  }
+  return [...startsWith, ...includes];
+});
+
+const visibleTagSuggestions = computed(() =>
+  filteredTagSuggestions.value.slice(0, MAX_TAG_SUGGESTIONS)
+);
+
+const remainingTagSuggestionCount = computed(() =>
+  Math.max(0, filteredTagSuggestions.value.length - visibleTagSuggestions.value.length)
+);
+
+const shouldShowTagDropdown = computed(() => {
+  if (!tagDropdownOpen.value || editor.tags.length >= 12) return false;
+  if (visibleTagSuggestions.value.length > 0) return true;
+  return Boolean(activeTagQuery.value);
 });
 
 const filteredShareMembers = computed(() => {
@@ -602,18 +666,89 @@ watch(
   }
 );
 
-// ===== 標籤輸入 =====
+// ===== 標籤輸入與自動補全 =====
+function addSingleTag(rawTag) {
+  const clean = String(rawTag || "").trim().slice(0, 30);
+  if (clean && !editor.tags.includes(clean) && editor.tags.length < 12) {
+    editor.tags.push(clean);
+  }
+}
+
 function commitTagInput() {
   const raw = editor.tagInput.trim();
-  if (!raw) return;
+  if (!raw) {
+    tagActiveIndex.value = -1;
+    return;
+  }
   const parts = raw.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean);
   for (const p of parts) {
-    const clean = p.slice(0, 30);
-    if (clean && !editor.tags.includes(clean) && editor.tags.length < 12) {
-      editor.tags.push(clean);
-    }
+    addSingleTag(p);
   }
   editor.tagInput = "";
+  tagActiveIndex.value = -1;
+}
+
+function selectTagSuggestion(tagName) {
+  // 若前面有以逗號／空白隔開的其他標籤，一併加入
+  const raw = String(editor.tagInput || "");
+  const parts = raw.split(/[,，、\s]+/).map((s) => s.trim());
+  if (parts.length > 1) {
+    for (const p of parts.slice(0, -1)) {
+      if (p) addSingleTag(p);
+    }
+  }
+  addSingleTag(tagName);
+  editor.tagInput = "";
+  tagActiveIndex.value = -1;
+}
+
+function handleTagInputChange() {
+  tagDropdownOpen.value = true;
+  tagActiveIndex.value = -1;
+}
+
+function handleTagKeydown(e) {
+  if (e.key === "ArrowDown") {
+    if (!visibleTagSuggestions.value.length) return;
+    e.preventDefault();
+    tagDropdownOpen.value = true;
+    tagActiveIndex.value =
+      (tagActiveIndex.value + 1) % visibleTagSuggestions.value.length;
+    return;
+  }
+  if (e.key === "ArrowUp") {
+    if (!visibleTagSuggestions.value.length) return;
+    e.preventDefault();
+    tagDropdownOpen.value = true;
+    tagActiveIndex.value =
+      tagActiveIndex.value <= 0
+        ? visibleTagSuggestions.value.length - 1
+        : tagActiveIndex.value - 1;
+    return;
+  }
+  if (e.key === "Escape") {
+    tagDropdownOpen.value = false;
+    tagActiveIndex.value = -1;
+    return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (
+      tagDropdownOpen.value &&
+      tagActiveIndex.value >= 0 &&
+      tagActiveIndex.value < visibleTagSuggestions.value.length
+    ) {
+      selectTagSuggestion(visibleTagSuggestions.value[tagActiveIndex.value].name);
+    } else {
+      commitTagInput();
+    }
+  }
+}
+
+function handleTagBlur() {
+  tagDropdownOpen.value = false;
+  tagActiveIndex.value = -1;
+  commitTagInput();
 }
 
 function removeTag(tag) {
@@ -1913,19 +2048,65 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="field">
-            <label class="field-label" for="note-tags">標籤（選填，Enter 或逗號新增）</label>
+            <label class="field-label" for="note-tags">標籤（選填，打字自動補全既有標籤，Enter 或逗號新增）</label>
             <div class="tag-input-row">
-              <input
-                id="note-tags"
-                v-model="editor.tagInput"
-                type="text"
-                maxlength="60"
-                class="text-input"
-                placeholder="例如：沙蛙、繩結、固定點、北搜"
-                @keydown.enter.prevent="commitTagInput"
-                @blur="commitTagInput"
-              />
-              <button type="button" class="btn btn-outline btn-sm" @click="commitTagInput">
+              <div class="tag-combobox">
+                <input
+                  id="note-tags"
+                  v-model="editor.tagInput"
+                  type="text"
+                  maxlength="60"
+                  autocomplete="off"
+                  class="text-input"
+                  placeholder="輸入關鍵字自動補全既有標籤，或直接新增..."
+                  @focus="tagDropdownOpen = true"
+                  @input="handleTagInputChange"
+                  @keydown="handleTagKeydown"
+                  @blur="handleTagBlur"
+                />
+                <div
+                  v-if="shouldShowTagDropdown"
+                  class="tag-dropdown"
+                  role="listbox"
+                  @mousedown.prevent
+                >
+                  <button
+                    v-for="(item, idx) in visibleTagSuggestions"
+                    :key="item.name"
+                    type="button"
+                    role="option"
+                    :aria-selected="idx === tagActiveIndex"
+                    :class="['tag-dd-option', { active: idx === tagActiveIndex }]"
+                    @mouseenter="tagActiveIndex = idx"
+                    @click="selectTagSuggestion(item.name)"
+                  >
+                    <span class="tag-dd-name">#{{ item.name }}</span>
+                    <span class="tag-dd-count">{{ item.count }} 篇</span>
+                  </button>
+                  <div v-if="remainingTagSuggestionCount > 0" class="tag-dd-more">
+                    還有 {{ remainingTagSuggestionCount }} 個符合，請繼續輸入縮小範圍
+                  </div>
+                  <div
+                    v-if="
+                      activeTagQuery &&
+                      !existingTagStats.some(
+                        (t) => t.name.toLowerCase() === activeTagQuery.toLowerCase()
+                      ) &&
+                      !editor.tags.includes(activeTagQuery)
+                    "
+                    class="tag-dd-create"
+                    @click="commitTagInput"
+                  >
+                    ＋ 建立新標籤 <strong>#{{ activeTagQuery }}</strong>（按 Enter）
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                @mousedown.prevent
+                @click="commitTagInput"
+              >
                 加入
               </button>
             </div>
@@ -3944,6 +4125,102 @@ onBeforeUnmount(() => {
 .tag-input-row {
   display: flex;
   gap: 8px;
+}
+
+.tag-combobox {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.tag-combobox .text-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.tag-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.tag-dd-option {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid #f1f5f9;
+  background: #ffffff;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.84rem;
+  color: #0f172a;
+}
+
+.tag-dd-option:last-child {
+  border-bottom: none;
+}
+
+.tag-dd-option:hover,
+.tag-dd-option.active {
+  background: #f0f9ff;
+  color: #0369a1;
+}
+
+.tag-dd-name {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-dd-count {
+  font-size: 0.74rem;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 1px 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.tag-dd-option.active .tag-dd-count,
+.tag-dd-option:hover .tag-dd-count {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.tag-dd-more {
+  padding: 6px 12px;
+  font-size: 0.75rem;
+  color: #64748b;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  text-align: center;
+}
+
+.tag-dd-create {
+  padding: 8px 12px;
+  font-size: 0.82rem;
+  color: #0369a1;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  cursor: pointer;
+}
+
+.tag-dd-create:hover {
+  background: #f0f9ff;
 }
 
 .editor-tag-list {

@@ -1564,14 +1564,29 @@ function handleSingleAnchorCategoryChange(wf, anc) {
 }
 
 /**
- * 為同一座瀑布新增一組固定點（自動優先帶入尚未設定的岸別：左岸 → 右岸 → 中間）
+ * 智慧決定下一筆新增的岸別：左岸↔右岸自動交替，皆已有則帶入中間
+ */
+function pickNextBankSide(list, fallbackSide = '左岸') {
+  if (!Array.isArray(list) || list.length === 0) {
+    return ['左岸', '中間', '右岸'].includes(fallbackSide) ? fallbackSide : '左岸'
+  }
+  const lastSide = list[list.length - 1]?.side
+  const usedSides = new Set(list.map((item) => item?.side))
+  if (lastSide === '左岸' && !usedSides.has('右岸')) return '右岸'
+  if (lastSide === '右岸' && !usedSides.has('左岸')) return '左岸'
+  const unused = ['左岸', '右岸', '中間'].find((s) => !usedSides.has(s))
+  if (unused) return unused
+  return lastSide === '左岸' ? '右岸' : '左岸'
+}
+
+/**
+ * 為同一座瀑布新增一組固定點（左↔右岸自動交替，皆已有則帶入中間）
  */
 function addWaterfallAnchor(wf) {
   if (!Array.isArray(wf.anchors)) {
     wf.anchors = []
   }
-  const usedSides = new Set(wf.anchors.map((a) => a.side))
-  const nextSide = ['左岸', '右岸', '中間'].find((s) => !usedSides.has(s)) || '左岸'
+  const nextSide = pickNextBankSide(wf.anchors, '左岸')
   wf.anchors.push({
     side: nextSide,
     category: 'artificial',
@@ -1600,15 +1615,16 @@ function handleHandlineCategoryChange(hl) {
 }
 
 /**
- * 為瀑布新增一組 HandLine（HL 預設同主工作站岸別、人工單點）
+ * 為瀑布新增一組 HandLine（首筆預設同主工作站岸別，續增自動左↔右岸交替）
  */
 function addWaterfallHandline(wf) {
   if (!Array.isArray(wf.handlines)) {
     wf.handlines = []
   }
   const defaultSide = wf.anchors?.[0]?.side || '左岸'
+  const nextSide = pickNextBankSide(wf.handlines, defaultSide)
   wf.handlines.push({
-    side: defaultSide,
+    side: nextSide,
     category: 'artificial',
     detail: '單點',
     length: '',

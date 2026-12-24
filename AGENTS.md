@@ -13,7 +13,7 @@
 - **後端**：Cloudflare Python Worker（單檔入口 `backend/entry.py`，Pyodide 執行環境，由 `wrangler.jsonc` 定義）。
 - **儲存**：
   - **Cloudflare D1（SQLite）**：綁定名稱 `DB`（資料庫 `canyon-crest-db`，結構定義於 `schema.sql`）。
-  - **Cloudflare R2**：綁定名稱 `MEDIA`（存放 GPX 原檔、航點照片、大頭照與意見回報附圖）。
+  - **Cloudflare R2**：綁定名稱 `MEDIA`（存放 GPX 原檔、航點照片、大頭照、技術筆記圖片、天氣快照圖檔與意見回報附圖）。
 - **環境變數**：`CWA_API_KEY`（中央氣象署開放資料授權碼，設於 `.dev.vars` 或 Cloudflare Secret）。
 
 ### 本機開發指令
@@ -55,12 +55,12 @@ canyon-crest/
 │   ├── views/
 │   │   ├── HomeView.vue            # 首頁功能輪播（依版面可見性動態過濾）
 │   │   ├── LoginView.vue           # 會員登入、申請註冊、免註冊遊客登入
-│   │   ├── GpxWorkbenchView.vue    # GPX 軌跡工作台（修剪、疊加、照片航點、雲端共享、ZIP/GPX 匯出）
-│   │   ├── TopoView.vue            # 溪降 TOPO 剖面圖產生器（雲端共享、JSON、圖卡匯出）
+│   │   ├── GpxWorkbenchView.vue    # GPX 軌跡工作台（修剪、疊加、基本資訊編輯、照片航點與手機批次上傳進度、雲端共享、ZIP/GPX 匯出）
+│   │   ├── TopoView.vue            # 溪降 TOPO 剖面圖產生器（HandLine、多岸別固定點／步行通過、單選技術標註、雲端共享、JSON、圖卡匯出）
 │   │   ├── SunriverPlannerView.vue # 百岳上河行程規劃與時間試算（26 條路線、動態公式 Excel）
-│   │   ├── SegmentStatsView.vue    # 路段時間預測資料庫（眾包 GPX 任意兩點查詢＋多日行程規劃）
+│   │   ├── SegmentStatsView.vue    # 路段時間預測資料庫（眾包 GPX 任意兩點查詢含跨軌拼接與反向地形推估＋多日行程規劃）
 │   │   ├── WeatherView.vue         # 氣象與水文整合查詢（全台圖資＋Windy 水氣＋定點 7 天／4 模型比對＋個人天氣快照復盤）
-│   │   ├── TechNotesView.vue       # 個人技術筆記（Markdown 圖文編輯＋自動目錄＋單篇三段權限與常用分享群組）
+│   │   ├── TechNotesView.vue       # 個人技術筆記（Markdown 圖文編輯含 Ctrl+Z／圖片縮放並排／標籤自動補全＋自動目錄＋三段權限與常用分享群組）
 │   │   ├── FeedbackView.vue        # 意見回報（三狀態、對話疊加、提案人按「已解決」結案）
 │   │   ├── ProfileView.vue         # 個人資料、登山安全聯絡資訊與大頭照（異動自動留存 Log）
 │   │   └── AdminView.vue           # 管理者後台（會員與權限管理、意見回報、版面控制、異動紀錄）
@@ -148,7 +148,8 @@ canyon-crest/
 
 ### 4.3 全站統一互動元件與細節慣例
 1. **右側固定垂直置中功能列（`.floating-toolbar`）**：
-   - 凡屬規劃／工作台型頁面（`GpxWorkbenchView`、`TopoView`、`SunriverPlannerView`、`SegmentStatsView`、`TechNotesView`、`WeatherView`），雲端存取、本機 JSON 匯入／匯出、複製文字、匯出 Excel／GPX／ZIP／MD、天氣快照與筆記管理等主要操作統一收斂在右側固定垂直置中圖示列（桌機左側浮現深色 tooltip；手機 `<= 640px` 自動轉為底部橫排工具列）。
+   - 凡屬規劃／工作台型頁面（`GpxWorkbenchView`、`TopoView`、`SunriverPlannerView`、`SegmentStatsView`、`TechNotesView`、`WeatherView`），開新空白、雲端存取、匯出 Excel／GPX／ZIP／MD／圖卡、天氣快照與筆記管理等主要操作**一律統一收斂在右側固定垂直置中圖示列**（桌機左側浮現深色 tooltip；手機 `<= 640px` 自動轉為底部橫排工具列），**不要在頁面標題旁或內文表單內重複放置「開新」「更新雲端」等按鈕**。
+   - `SunriverPlannerView` 與 `SegmentStatsView` 已移除本機 JSON 匯入／匯出與複製行程文字，僅保留 Excel 匯出與雲端共享。
 2. **底部深色浮動小提示（Toast）**：
    - 操作成功提示（儲存、加入行程、送出回報、結案等）優先使用畫面底部中央深色浮動小提示（`background: #0f172a`、3.5 秒自動消失、附 `✕` 關閉按鈕，必要時附「查看 ↓」捲動按鈕），**不要在表單內塞靜態佔位的綠色長條框**。
 3. **彈跳視窗（Modal）遮罩事件**：
@@ -159,7 +160,10 @@ canyon-crest/
    - 欄位較多或跨多組資料的對照表（如 4 模型 7 天逐 3 小時比對）改用寬版彈跳視窗（`<Teleport to="body">`），並加上 **滑鼠移過整列反藍高亮（`tr:hover td { background-color: #dbeafe }`）** 方便橫向閱讀。
 5. **精簡操作與防呆自動化（Anti-Clutter）**：
    - 拿掉多餘按鈕與沒意義的開關（例如：排程接龍只留主動作、D2 起自動延續前一日最後一站、點位海拔自動取 20m DTM、查詢歷史只存「主動搜尋」而非隨手點擊地圖、集水區水系與水氣等壓線固定常開、預報直接呈現最長 7 天）。
-   - 三大規劃工具（`SegmentStatsView`、`SunriverPlannerView`、`TopoView`）皆實作 `localStorage` 自動暫存草稿，避免重整頁面資料遺失。
+   - 橫排多欄卡片（如 GPX 初始頁雲端歷史紀錄）固定保留單行備註高度以確保同排卡片切齊；單欄垂直抽屜列表則不為空備註保留空白行。
+   - 三大規劃工具（`SegmentStatsView`、`SunriverPlannerView`、`TopoView`）與技術筆記草稿皆實作 `localStorage` 自動暫存，避免重整頁面資料遺失。
+   - **手機批次照片上傳體驗**：`GpxWorkbenchView` 與 `TechNotesView` 共用 `cc_photo_pick_tip_dismissed_v1` 提醒彈窗（提醒 iPhone 按「✓」後稍候背景轉檔並建議每次選 20～30 張，彈窗內以 `<label for="...">` 直接觸發 `<input type="file">` 保留 iOS Safari 信任點擊手勢），並顯示逐張 `X / Y` 進度。
+   - **溪降 TOPO 節點向下相容慣例**：瀑布依進站順序將 `HandLine`（`handlines[]`，低調灰底）置於主「固定點／通過方式設定」（`anchors[]`，淺藍重點框，支援多岸別人工／天然／步行）上方；`techTags` 採單選操作但維持 0～1 元素陣列，並同步寫回舊單一欄位（`anchorSide`/`anchorCategory`/`anchorDetail`）確保舊資料 100% 相容。
 6. **各功能頁標題旁「?」使用說明彈窗**：
    - 每個主要功能頁的 `<h1>` 標題旁皆附 `<FeatureHelpModal guide-key="..." />`，點擊後以 `<Teleport to="body">` 彈窗呈現（`@mousedown.self`＋`Escape` 關閉），依使用需求分門別類提供編號操作步驟與小提醒；新增功能頁時請同步於 `src/data/featureGuides.js` 補齊對應教學。
 

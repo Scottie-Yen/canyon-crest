@@ -2672,8 +2672,8 @@ onBeforeUnmount(() => {
               <span class="author-tag">👤 {{ rec.author_name }}</span>
             </div>
 
-            <p class="history-card-desc" :title="rec.description || undefined">
-              {{ rec.description || '\u00A0' }}
+            <p v-if="rec.description" class="history-card-desc" :title="rec.description">
+              {{ rec.description }}
             </p>
 
             <div class="history-card-meta">

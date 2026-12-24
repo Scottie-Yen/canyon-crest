@@ -863,6 +863,19 @@
                     <circle cx="0" cy="-7" r="1.4" fill="#0284c7" />
                   </g>
 
+                  <!-- 步行（下切／跳水／高繞）：簡潔琥珀色人行圓標 -->
+                  <g v-else-if="ancIcon.kind === 'walk'">
+                    <circle cx="0" cy="-14.5" r="2.1" fill="#b45309" />
+                    <path
+                      d="M -0.5 -12 L 0.5 -7.5 M 0.5 -7.5 L -2.8 -2.5 M 0.5 -7.5 L 3.4 -2.8 M -3.2 -9.5 L 3.4 -10"
+                      fill="none"
+                      stroke="#b45309"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </g>
+
                   <!-- 無固定點：淡灰虛線圓 -->
                   <circle
                     v-else
@@ -1204,31 +1217,39 @@ function getSegmentWidthPx(lengthLevel) {
  * 取得瀑布有效固定點清單（優先讀取新版 anchors，向下相容舊版單組欄位）
  */
 function getEffectiveAnchors(wf) {
+  const resolveCategory = (c) => (['artificial', 'natural', 'walk'].includes(c) ? c : 'artificial')
+  const defaultDetail = (c) => (c === 'natural' ? '繞樹' : c === 'walk' ? '下切' : '雙點')
+
   if (Array.isArray(wf?.anchors)) {
     return wf.anchors
       .filter((a) => a && a.category !== 'none')
-      .map((a) => ({
-        side: ['左岸', '中間', '右岸'].includes(a.side) ? a.side : '左岸',
-        category: a.category === 'natural' ? 'natural' : 'artificial',
-        detail: a.detail || (a.category === 'natural' ? '繞樹' : '雙點'),
-      }))
+      .map((a) => {
+        const category = resolveCategory(a.category)
+        return {
+          side: ['左岸', '中間', '右岸'].includes(a.side) ? a.side : '左岸',
+          category,
+          detail: a.detail || defaultDetail(category),
+        }
+      })
   }
   if (wf?.anchorCategory === 'none') return []
+  const category = resolveCategory(wf?.anchorCategory)
   return [
     {
       side: ['左岸', '中間', '右岸'].includes(wf?.anchorSide) ? wf.anchorSide : '左岸',
-      category: wf?.anchorCategory === 'natural' ? 'natural' : 'artificial',
-      detail: wf?.anchorDetail || (wf?.anchorCategory === 'natural' ? '繞樹' : '雙點'),
+      category,
+      detail: wf?.anchorDetail || defaultDetail(category),
     },
   ]
 }
 
 /**
- * 根據單筆固定點回傳向量圖示種類
+ * 根據單筆固定點／步行項目回傳向量圖示種類
  */
 function resolveSingleAnchorIconKind(anc) {
   if (!anc || anc.category === 'none') return 'none'
   if (anc.category === 'natural') return 'tree'
+  if (anc.category === 'walk') return 'walk'
   return anc.detail === '單點' ? 'single-bolt' : 'double-bolt'
 }
 
@@ -1255,14 +1276,27 @@ function buildAnchorIcons(anchors) {
 }
 
 /**
- * 格式化單筆固定點文字（不含岸別）
+ * 格式化單筆固定點／步行文字（不含岸別）
  */
 function formatAnchorCoreText(anc) {
   if (!anc || anc.category === 'none') return '無固定點'
   if (anc.category === 'natural') {
     return `天然·${anc.detail || '繞樹'}`
   }
+  if (anc.category === 'walk') {
+    return `步行·${anc.detail || '下切'}`
+  }
   return `人工${anc.detail || '雙點'}`
+}
+
+/**
+ * 依固定點／步行類型回傳對應文字色
+ */
+function getAnchorTextColor(category) {
+  if (category === 'natural') return '#15803d'
+  if (category === 'walk') return '#b45309'
+  if (category === 'artificial') return '#0369a1'
+  return '#64748b'
 }
 
 /**
@@ -1835,12 +1869,12 @@ const pages = computed(() => {
           ? [
               {
                 text: formatAnchorCoreText(effectiveAnchors[0]),
-                fill: effectiveAnchors[0].category === 'natural' ? '#15803d' : '#0369a1',
+                fill: getAnchorTextColor(effectiveAnchors[0].category),
               },
             ]
           : effectiveAnchors.map((a) => ({
               text: `${a.side} ${formatAnchorCoreText(a)}`,
-              fill: a.category === 'natural' ? '#15803d' : '#0369a1',
+              fill: getAnchorTextColor(a.category),
             }))
 
     const anchorSubText = anchorLines.map((l) => l.text).join(' ｜ ')

@@ -355,21 +355,21 @@
               </label>
             </div>
 
-            <!-- 多岸別固定點清單（高繞不顯示，支援左岸／中間／右岸各自獨立設定） -->
+            <!-- 多岸別固定點／通過方式清單（高繞不顯示，支援左岸／中間／右岸各自獨立設定） -->
             <div v-if="item.shape !== 'bypass'" class="anchors-box">
               <div class="anchors-box-header">
-                <span class="field-label">固定點設定（面朝下游，可新增左／中／右岸各別固定點）</span>
+                <span class="field-label">固定點／通過方式設定（面朝下游，可新增左／中／右岸各別設定）</span>
                 <button
                   type="button"
                   class="btn-add-anchor"
                   @click="addWaterfallAnchor(item)"
                 >
-                  ＋ 新增固定點
+                  ＋ 新增項目
                 </button>
               </div>
 
               <div v-if="item.anchors.length === 0" class="anchors-empty-hint">
-                目前設為「無固定點」，點擊右上角「＋ 新增固定點」即可加入。
+                目前設為「無固定點」，點擊右上角「＋ 新增項目」即可加入固定點或步行通過方式。
               </div>
 
               <div v-else class="anchors-list">
@@ -381,7 +381,7 @@
                   <select
                     v-model="anc.side"
                     class="select-input anchor-select"
-                    aria-label="固定點岸別"
+                    aria-label="岸別"
                     @change="syncLegacyAnchorFields(item)"
                   >
                     <option value="左岸">左岸</option>
@@ -392,17 +392,24 @@
                   <select
                     v-model="anc.category"
                     class="select-input anchor-select"
-                    aria-label="固定點類型"
+                    aria-label="固定點或步行類型"
                     @change="handleSingleAnchorCategoryChange(item, anc)"
                   >
                     <option value="artificial">人工固定點</option>
                     <option value="natural">天然固定點</option>
+                    <option value="walk">步行</option>
                   </select>
 
                   <select
                     v-model="anc.detail"
                     class="select-input anchor-select"
-                    :aria-label="anc.category === 'natural' ? '架設方式' : '點位數量'"
+                    :aria-label="
+                      anc.category === 'natural'
+                        ? '架設方式'
+                        : anc.category === 'walk'
+                          ? '步行方式'
+                          : '點位數量'
+                    "
                     @change="syncLegacyAnchorFields(item)"
                   >
                     <option
@@ -417,7 +424,7 @@
                   <button
                     type="button"
                     class="btn-remove-anchor"
-                    title="移除此固定點"
+                    title="移除此項目"
                     @click="removeWaterfallAnchor(item, aIdx)"
                   >
                     ✕
@@ -1105,11 +1112,13 @@ function createSegmentNode(overrides = {}) {
 }
 
 /**
- * 清理單筆固定點物件，確保岸別／類型／細項皆有效
+ * 清理單筆固定點／步行通過物件，確保岸別／類型／細項皆有效
  */
 function sanitizeAnchorItem(raw) {
   const side = ['左岸', '中間', '右岸'].includes(raw?.side) ? raw.side : '左岸'
-  const category = raw?.category === 'natural' ? 'natural' : 'artificial'
+  const category = ['artificial', 'natural', 'walk'].includes(raw?.category)
+    ? raw.category
+    : 'artificial'
   const allowed = getAnchorDetailOptions(category)
   const detail = allowed.includes(raw?.detail) ? raw.detail : allowed[0]
   return { side, category, detail }
@@ -1142,7 +1151,12 @@ function createWaterfallNode(height = 15, overrides = {}) {
   const fallbackDetail =
     fallbackCategory === 'none'
       ? ''
-      : overrides.anchorDetail || (fallbackCategory === 'natural' ? '繞樹' : '雙點')
+      : overrides.anchorDetail ||
+        (fallbackCategory === 'natural'
+          ? '繞樹'
+          : fallbackCategory === 'walk'
+            ? '下切'
+            : '雙點')
 
   const anchors = Array.isArray(overrides.anchors)
     ? overrides.anchors
@@ -1432,11 +1446,14 @@ function handleWaterfallShapeChange(wf) {
 }
 
 /**
- * 依固定點類型回傳對應的動態細項選項
+ * 依固定點／步行類型回傳對應的動態細項選項
  */
 function getAnchorDetailOptions(category) {
   if (category === 'natural') {
     return ['繞樹', '繩環']
+  }
+  if (category === 'walk') {
+    return ['下切', '跳水', '高繞']
   }
   return ['單點', '雙點']
 }
@@ -1479,13 +1496,15 @@ function removeWaterfallAnchor(wf, idx) {
 }
 
 /**
- * 格式化單筆固定點摘要文字
+ * 格式化單筆固定點／步行摘要文字
  */
 function formatSingleAnchorLabel(anc, includeSeparator = true) {
   const detailText =
     anc.category === 'natural'
       ? `天然(${anc.detail || '繞樹'})`
-      : `人工${anc.detail || '雙點'}`
+      : anc.category === 'walk'
+        ? `步行(${anc.detail || '下切'})`
+        : `人工${anc.detail || '雙點'}`
   return includeSeparator ? `${anc.side}・${detailText}` : `${anc.side} ${detailText}`
 }
 
@@ -1592,7 +1611,8 @@ function normalizeSegment(raw) {
 function normalizeWaterfall(raw) {
   const category = raw?.anchorCategory || 'artificial'
   const fallbackSide = ['左岸', '中間', '右岸'].includes(raw?.anchorSide) ? raw.anchorSide : '左岸'
-  const fallbackDetail = category === 'natural' ? '繞樹' : '雙點'
+  const fallbackDetail =
+    category === 'natural' ? '繞樹' : category === 'walk' ? '下切' : '雙點'
   const detail =
     category === 'none'
       ? ''

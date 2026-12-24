@@ -841,7 +841,7 @@
                 />
               </g>
 
-              <!-- 圓滑垂降虛線（僅在勾選垂降或技術確保時繪製） -->
+              <!-- 圓滑垂降虛線（支援單線直下、單線含中繼、或左右岸同時「一直下＋一中繼」分岔線） -->
               <g v-if="wf.showRappelLine">
                 <path
                   :d="wf.rappelPath"
@@ -857,6 +857,41 @@
                   },${wf.rappelEndY - 5} ${wf.rappelEndX + 3.5},${wf.rappelEndY - 5}`"
                   fill="#ea580c"
                 />
+
+                <!-- 若同時存在直下線與中繼線，另繪一條紫色中繼分岔虛線 -->
+                <template v-if="wf.relayRappelPath">
+                  <path
+                    :d="wf.relayRappelPath"
+                    fill="none"
+                    stroke="#7c3aed"
+                    stroke-width="1.8"
+                    stroke-dasharray="3 3"
+                    stroke-linecap="round"
+                  />
+                  <polygon
+                    :points="`${wf.relayRappelEndX},${wf.relayRappelEndY + 2} ${
+                      wf.relayRappelEndX - 3.2
+                    },${wf.relayRappelEndY - 4.5} ${wf.relayRappelEndX + 3.2},${wf.relayRappelEndY - 4.5}`"
+                    fill="#7c3aed"
+                  />
+                </template>
+
+                <!-- 瀑壁中段中繼站圓環標記 -->
+                <g
+                  v-for="(rd, rdIdx) in wf.relayDots"
+                  :key="'rdot-' + pIdx + '-' + wf.uid + '-' + rdIdx"
+                  :transform="`translate(${rd.x}, ${rd.y})`"
+                >
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r="4"
+                    fill="#ffffff"
+                    :stroke="rd.stroke"
+                    stroke-width="1.9"
+                  />
+                  <circle cx="0" cy="0" r="1.4" :fill="rd.stroke" />
+                </g>
               </g>
 
               <!-- 崖頂固定點圖示（高繞不繪製固定點；多組固定點自動並排呈現） -->
@@ -1258,6 +1293,20 @@ function getSegmentWidthPx(lengthLevel) {
 function getEffectiveAnchors(wf) {
   const resolveCategory = (c) => (['artificial', 'natural', 'walk'].includes(c) ? c : 'artificial')
   const defaultDetail = (c) => (c === 'natural' ? '繞樹' : c === 'walk' ? '下切' : '雙點')
+  const normalizeRelays = (relays, cat) => {
+    if (cat === 'walk' || !Array.isArray(relays)) return []
+    return relays
+      .filter(Boolean)
+      .map((r) => {
+        const rCat = r.category === 'natural' ? 'natural' : 'artificial'
+        const drop = Number(r.dropM)
+        return {
+          dropM: Number.isFinite(drop) && drop > 0 ? Math.round(drop) : 10,
+          category: rCat,
+          detail: r.detail || (rCat === 'natural' ? '繞樹' : '雙點'),
+        }
+      })
+  }
 
   if (Array.isArray(wf?.anchors)) {
     return wf.anchors
@@ -1268,6 +1317,8 @@ function getEffectiveAnchors(wf) {
           side: ['左岸', '中間', '右岸'].includes(a.side) ? a.side : '左岸',
           category,
           detail: a.detail || defaultDetail(category),
+          note: typeof a.note === 'string' ? a.note.trim() : '',
+          relays: normalizeRelays(a.relays, category),
         }
       })
   }
@@ -1278,6 +1329,8 @@ function getEffectiveAnchors(wf) {
       side: ['左岸', '中間', '右岸'].includes(wf?.anchorSide) ? wf.anchorSide : '左岸',
       category,
       detail: wf?.anchorDetail || defaultDetail(category),
+      note: '',
+      relays: [],
     },
   ]
 }
@@ -1315,17 +1368,35 @@ function buildAnchorIcons(anchors) {
 }
 
 /**
- * 格式化單筆固定點／步行文字（不含岸別）
+ * 格式化單筆固定點／步行文字（不含岸別；含中繼分段與短備註）
  */
-function formatAnchorCoreText(anc) {
+function formatAnchorCoreText(anc, totalHeight = 0, showStraightTag = false) {
   if (!anc || anc.category === 'none') return '無固定點'
-  if (anc.category === 'natural') {
-    return `天然·${anc.detail || '繞樹'}`
+  let base =
+    anc.category === 'natural'
+      ? `天然·${anc.detail || '繞樹'}`
+      : anc.category === 'walk'
+        ? `步行·${anc.detail || '下切'}`
+        : `人工${anc.detail || '雙點'}`
+
+  if (Array.isArray(anc.relays) && anc.relays.length > 0) {
+    let used = 0
+    const parts = anc.relays.map((r) => {
+      used += r.dropM
+      const rCore = r.category === 'natural' ? `天然·${r.detail}` : `人工${r.detail}`
+      return `${r.dropM}m中繼(${rCore})`
+    })
+    const rem = Math.max(0, Math.round(totalHeight - used))
+    if (rem > 0) parts.push(`${rem}m`)
+    base += ` → ${parts.join(' + ')}`
+  } else if (showStraightTag && anc.category !== 'walk' && totalHeight > 0) {
+    base += `（直下${totalHeight}m）`
   }
-  if (anc.category === 'walk') {
-    return `步行·${anc.detail || '下切'}`
+
+  if (anc.note) {
+    base += ` · ${anc.note}`
   }
-  return `人工${anc.detail || '雙點'}`
+  return base
 }
 
 /**
@@ -1918,14 +1989,54 @@ const pages = computed(() => {
       )
     }
 
-    // 垂降虛線順著瀑布右側微彎落下（高繞改畫綠色弧形繞道線）
+    // 垂降虛線順著瀑布右側微彎落下（若同時存在直下岸與中繼岸，另繪一條紫色中繼分岔線與中繼點）
     const rStartX = dropStartX + (isTraverse ? 14 : 18)
     const rStartY = lipY + 2
     const rEndX = dropEndX + 8
     const rEndY = dropEndY - 5
-    const rappelPath = `M ${rStartX} ${rStartY} C ${
-      rStartX + dropWallDx * 0.45
-    } ${rStartY + 8}, ${rEndX - 6} ${rEndY - 12}, ${rEndX} ${rEndY}`
+    const rP0 = { x: rStartX, y: rStartY }
+    const rCp1 = { x: rStartX + dropWallDx * 0.45, y: rStartY + 8 }
+    const rCp2 = { x: rEndX - 6, y: rEndY - 12 }
+    const rP3 = { x: rEndX, y: rEndY }
+    const rappelPath = `M ${rP0.x} ${rP0.y} C ${rCp1.x} ${rCp1.y}, ${rCp2.x} ${rCp2.y}, ${rP3.x} ${rP3.y}`
+
+    const rappelAnchors = effectiveAnchors.filter((a) => a.category !== 'walk')
+    const relayedAnchors = rappelAnchors.filter((a) => Array.isArray(a.relays) && a.relays.length > 0)
+    const hasRelayAnchor = relayedAnchors.length > 0
+    const hasStraightAnchor = rappelAnchors.some((a) => !Array.isArray(a.relays) || a.relays.length === 0)
+    const hasDualRappelLines = !isBypass && hasRelayAnchor && hasStraightAnchor
+
+    let relayRappelPath = ''
+    let relayRappelEndX = rEndX + 9
+    let relayRappelEndY = rEndY
+    const relayDots = []
+
+    if (!isBypass && hasRelayAnchor) {
+      const dxOff = hasDualRappelLines ? 9 : 0
+      const rrP0 = { x: rP0.x + dxOff, y: rP0.y }
+      const rrCp1 = { x: rCp1.x + dxOff, y: rCp1.y }
+      const rrCp2 = { x: rCp2.x + dxOff, y: rCp2.y }
+      const rrP3 = { x: rP3.x + dxOff, y: rP3.y }
+      if (hasDualRappelLines) {
+        relayRappelPath = `M ${rrP0.x} ${rrP0.y} C ${rrCp1.x} ${rrCp1.y}, ${rrCp2.x} ${rrCp2.y}, ${rrP3.x} ${rrP3.y}`
+        relayRappelEndX = rrP3.x
+        relayRappelEndY = rrP3.y
+      }
+
+      const primaryRelayed = relayedAnchors[0]
+      let cumDrop = 0
+      primaryRelayed.relays.forEach((rl, idx) => {
+        cumDrop += rl.dropM
+        const rawT = heightMeters > 0 ? cumDrop / heightMeters : (idx + 1) / (primaryRelayed.relays.length + 1)
+        const t = Math.max(0.22, Math.min(0.82, rawT))
+        const pt = evalCubicBezier(rrP0, rrCp1, rrCp2, rrP3, t)
+        relayDots.push({
+          x: pt.x,
+          y: pt.y,
+          stroke: rl.category === 'natural' ? '#15803d' : '#7c3aed',
+        })
+      })
+    }
 
     const bypassLine = isBypass
       ? {
@@ -1967,12 +2078,12 @@ const pages = computed(() => {
         : effectiveAnchors.length === 1 && handlineLines.length === 0
           ? [
               {
-                text: formatAnchorCoreText(effectiveAnchors[0]),
+                text: formatAnchorCoreText(effectiveAnchors[0], heightMeters, false),
                 fill: getAnchorTextColor(effectiveAnchors[0].category),
               },
             ]
           : effectiveAnchors.map((a) => ({
-              text: `${a.side} ${formatAnchorCoreText(a)}`,
+              text: `${a.side} ${formatAnchorCoreText(a, heightMeters, hasDualRappelLines)}`,
               fill: getAnchorTextColor(a.category),
             }))
 
@@ -2018,7 +2129,12 @@ const pages = computed(() => {
     const estInfoW = Math.max(line1W, anchorMaxW, line3W, 76)
 
     const rightMarginLimit = cfg.pageWidth - 14
-    let infoX = dropStartX + Math.max(34, dropWallDx * 0.58) + (isBypass ? 14 : 8)
+    const minClearInfoX = isBypass
+      ? dropEndX + 16
+      : showRappelLine
+        ? (hasDualRappelLines ? relayRappelEndX : rEndX) + (hasRelayAnchor ? 10 : 8)
+        : dropStartX + Math.max(34, dropWallDx * 0.58) + 8
+    let infoX = minClearInfoX
     let infoY = lipY + 4
     let infoAnchor = 'start'
 
@@ -2030,7 +2146,7 @@ const pages = computed(() => {
 
     if (infoX + estInfoW > rightMarginLimit) {
       const shiftedX = rightMarginLimit - estInfoW
-      if (shiftedX >= anchorX + 18) {
+      if (shiftedX >= minClearInfoX) {
         infoX = shiftedX
       } else {
         infoAnchor = 'end'
@@ -2079,6 +2195,10 @@ const pages = computed(() => {
       rappelPath,
       rappelEndX: rEndX,
       rappelEndY: rEndY,
+      relayRappelPath,
+      relayRappelEndX,
+      relayRappelEndY,
+      relayDots,
       infoX,
       infoY,
       infoAnchor,

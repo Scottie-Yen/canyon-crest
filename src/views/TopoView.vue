@@ -451,59 +451,147 @@
                 <div
                   v-for="(anc, aIdx) in item.anchors"
                   :key="item.id + '-anc-' + aIdx"
-                  class="anchor-row"
+                  class="anchor-item-block"
                 >
-                  <select
-                    v-model="anc.side"
-                    class="select-input anchor-select"
-                    aria-label="岸別"
-                    @change="syncLegacyAnchorFields(item)"
-                  >
-                    <option value="左岸">左岸</option>
-                    <option value="中間">中間</option>
-                    <option value="右岸">右岸</option>
-                  </select>
-
-                  <select
-                    v-model="anc.category"
-                    class="select-input anchor-select"
-                    aria-label="固定點或步行類型"
-                    @change="handleSingleAnchorCategoryChange(item, anc)"
-                  >
-                    <option value="artificial">人工固定點</option>
-                    <option value="natural">天然固定點</option>
-                    <option value="walk">步行</option>
-                  </select>
-
-                  <select
-                    v-model="anc.detail"
-                    class="select-input anchor-select"
-                    :aria-label="
-                      anc.category === 'natural'
-                        ? '架設方式'
-                        : anc.category === 'walk'
-                          ? '步行方式'
-                          : '點位數量'
-                    "
-                    @change="syncLegacyAnchorFields(item)"
-                  >
-                    <option
-                      v-for="opt in getAnchorDetailOptions(anc.category)"
-                      :key="opt"
-                      :value="opt"
+                  <div class="anchor-row">
+                    <select
+                      v-model="anc.side"
+                      class="select-input anchor-select"
+                      aria-label="岸別"
+                      @change="syncLegacyAnchorFields(item)"
                     >
-                      {{ opt }}
-                    </option>
-                  </select>
+                      <option value="左岸">左岸</option>
+                      <option value="中間">中間</option>
+                      <option value="右岸">右岸</option>
+                    </select>
 
-                  <button
-                    type="button"
-                    class="btn-remove-anchor"
-                    title="移除此項目"
-                    @click="removeWaterfallAnchor(item, aIdx)"
-                  >
-                    ✕
-                  </button>
+                    <select
+                      v-model="anc.category"
+                      class="select-input anchor-select"
+                      aria-label="固定點或步行類型"
+                      @change="handleSingleAnchorCategoryChange(item, anc)"
+                    >
+                      <option value="artificial">人工固定點</option>
+                      <option value="natural">天然固定點</option>
+                      <option value="walk">步行</option>
+                    </select>
+
+                    <select
+                      v-model="anc.detail"
+                      class="select-input anchor-select"
+                      :aria-label="
+                        anc.category === 'natural'
+                          ? '架設方式'
+                          : anc.category === 'walk'
+                            ? '步行方式'
+                            : '點位數量'
+                      "
+                      @change="syncLegacyAnchorFields(item)"
+                    >
+                      <option
+                        v-for="opt in getAnchorDetailOptions(anc.category)"
+                        :key="opt"
+                        :value="opt"
+                      >
+                        {{ opt }}
+                      </option>
+                    </select>
+
+                    <input
+                      v-model="anc.note"
+                      type="text"
+                      maxlength="40"
+                      class="text-input anchor-note-input"
+                      aria-label="岸別短備註"
+                      placeholder="短備註，例：低水線 / 避水"
+                    />
+
+                    <button
+                      v-if="anc.category !== 'walk'"
+                      type="button"
+                      class="btn-add-relay"
+                      title="為此岸別加入中繼站分段"
+                      @click="addAnchorRelay(item, anc)"
+                    >
+                      ＋ 中繼
+                    </button>
+
+                    <button
+                      type="button"
+                      class="btn-remove-anchor"
+                      title="移除此項目"
+                      @click="removeWaterfallAnchor(item, aIdx)"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <!-- 該岸別專屬的中繼站分段清單（選填，僅在新增後顯示） -->
+                  <div v-if="anc.relays && anc.relays.length > 0" class="relay-sub-list">
+                    <div
+                      v-for="(rl, rIdx) in anc.relays"
+                      :key="item.id + '-anc-' + aIdx + '-rl-' + rIdx"
+                      class="relay-row"
+                    >
+                      <span class="relay-badge">↳ 中繼{{ anc.relays.length > 1 ? ` #${rIdx + 1}` : '' }}</span>
+
+                      <label class="relay-drop-wrap">
+                        <span>垂降</span>
+                        <input
+                          v-model.number="rl.dropM"
+                          type="number"
+                          min="1"
+                          max="300"
+                          class="text-input relay-drop-input"
+                          aria-label="中繼站前垂降長度 (m)"
+                        />
+                        <span>m 後</span>
+                      </label>
+
+                      <select
+                        v-model="rl.category"
+                        class="select-input relay-select"
+                        aria-label="中繼站固定點類型"
+                        @change="handleRelayCategoryChange(rl)"
+                      >
+                        <option value="artificial">人工固定點</option>
+                        <option value="natural">天然固定點</option>
+                      </select>
+
+                      <select
+                        v-model="rl.detail"
+                        class="select-input relay-select"
+                        :aria-label="rl.category === 'natural' ? '中繼架設方式' : '中繼點位數量'"
+                      >
+                        <option
+                          v-for="opt in getAnchorDetailOptions(rl.category)"
+                          :key="opt"
+                          :value="opt"
+                        >
+                          {{ opt }}
+                        </option>
+                      </select>
+
+                      <span
+                        v-if="rIdx === anc.relays.length - 1"
+                        :class="[
+                          'relay-remain-tag',
+                          { warn: getAnchorRemainingDrop(item, anc) <= 0 },
+                        ]"
+                      >
+                        剩餘 {{ getAnchorRemainingDrop(item, anc) }} m
+                      </span>
+
+                      <button
+                        type="button"
+                        class="btn-remove-anchor btn-remove-relay"
+                        title="移除此中繼站"
+                        @click="removeAnchorRelay(anc, rIdx)"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1187,7 +1275,19 @@ function createSegmentNode(overrides = {}) {
 }
 
 /**
- * 清理單筆固定點／步行通過物件，確保岸別／類型／細項皆有效
+ * 清理單筆中繼站分段物件
+ */
+function sanitizeRelayItem(raw) {
+  const category = raw?.category === 'natural' ? 'natural' : 'artificial'
+  const allowed = getAnchorDetailOptions(category)
+  const detail = allowed.includes(raw?.detail) ? raw.detail : allowed[0]
+  const parsedDrop = Number(raw?.dropM)
+  const dropM = Number.isFinite(parsedDrop) && parsedDrop > 0 ? Math.round(parsedDrop) : 10
+  return { dropM, category, detail }
+}
+
+/**
+ * 清理單筆固定點／步行通過物件，確保岸別／類型／細項／備註／中繼站皆有效
  */
 function sanitizeAnchorItem(raw) {
   const side = ['左岸', '中間', '右岸'].includes(raw?.side) ? raw.side : '左岸'
@@ -1196,7 +1296,12 @@ function sanitizeAnchorItem(raw) {
     : 'artificial'
   const allowed = getAnchorDetailOptions(category)
   const detail = allowed.includes(raw?.detail) ? raw.detail : allowed[0]
-  return { side, category, detail }
+  const note = typeof raw?.note === 'string' ? raw.note.trim().slice(0, 40) : ''
+  const relays =
+    category === 'walk' || !Array.isArray(raw?.relays)
+      ? []
+      : raw.relays.filter(Boolean).map((r) => sanitizeRelayItem(r))
+  return { side, category, detail, note, relays }
 }
 
 /**
@@ -1371,12 +1476,39 @@ const waterfallNumberMap = computed(() => {
 })
 
 /**
- * 即時計算所有「未隱藏」瀑布的核心統計：瀑布數（同瀑之橫移／中繼站不重複計數）、最長單段垂降、建議總繩長（最高瀑 × 3）
+ * 計算單座瀑布實際最長單段垂降高度（任一岸直下採總高；若全部垂降路線皆有中繼分段則取最長單段）
+ */
+function getWaterfallMaxPitch(wf) {
+  const totalH = Math.max(0, Number(wf?.height) || 0)
+  if (!totalH || wf?.shape === 'bypass') return totalH
+  const rappelAnchors = (Array.isArray(wf?.anchors) ? wf.anchors : []).filter(
+    (a) => a && a.category !== 'walk' && a.category !== 'none',
+  )
+  if (rappelAnchors.length === 0) return totalH
+  const hasStraightLine = rappelAnchors.some((a) => !Array.isArray(a.relays) || a.relays.length === 0)
+  if (hasStraightLine) return totalH
+
+  let maxSeg = 0
+  rappelAnchors.forEach((a) => {
+    let used = 0
+    a.relays.forEach((r) => {
+      const seg = Math.max(0, Number(r?.dropM) || 0)
+      if (seg > maxSeg) maxSeg = seg
+      used += seg
+    })
+    const remain = Math.max(0, totalH - used)
+    if (remain > maxSeg) maxSeg = remain
+  })
+  return maxSeg > 0 ? maxSeg : totalH
+}
+
+/**
+ * 即時計算所有「未隱藏」瀑布的核心統計：瀑布數（同瀑之橫移／中繼站不重複計數）、最長單段垂降、建議總繩長（最長單段 × 3）
  */
 const stats = computed(() => {
   const activeWaterfalls = items.value.filter((item) => item.type === 'waterfall' && !item.hidden)
-  const heights = activeWaterfalls.map((w) => Math.max(0, Number(w.height) || 0))
-  const maxDrop = heights.length > 0 ? Math.max(...heights) : 0
+  const pitches = activeWaterfalls.map((w) => getWaterfallMaxPitch(w))
+  const maxDrop = pitches.length > 0 ? Math.max(...pitches) : 0
   const assignedNums = Object.values(waterfallNumberMap.value)
   const waterfallCount = assignedNums.length > 0 ? Math.max(...assignedNums) : 0
 
@@ -1553,14 +1685,60 @@ function getAnchorDetailOptions(category) {
 }
 
 /**
- * 切換單一固定點類型時自動重設對應細項並同步舊欄位
+ * 切換單一固定點類型時自動重設對應細項並同步舊欄位（改為步行時清除中繼站）
  */
 function handleSingleAnchorCategoryChange(wf, anc) {
   const options = getAnchorDetailOptions(anc.category)
   if (!options.includes(anc.detail)) {
     anc.detail = options[0]
   }
+  if (anc.category === 'walk') {
+    anc.relays = []
+  }
   syncLegacyAnchorFields(wf)
+}
+
+/**
+ * 切換中繼站固定點類型時自動重設細項
+ */
+function handleRelayCategoryChange(rl) {
+  const options = getAnchorDetailOptions(rl.category)
+  if (!options.includes(rl.detail)) {
+    rl.detail = options[0]
+  }
+}
+
+/**
+ * 計算該岸別中繼分段後剩餘的最後一段高度 (m)
+ */
+function getAnchorRemainingDrop(wf, anc) {
+  const totalH = Math.max(0, Number(wf?.height) || 0)
+  const used = (anc?.relays || []).reduce((sum, r) => sum + Math.max(0, Number(r?.dropM) || 0), 0)
+  return Math.max(0, Math.round(totalH - used))
+}
+
+/**
+ * 為指定岸別固定點新增一組中繼站（預設取剩餘高度的一半）
+ */
+function addAnchorRelay(wf, anc) {
+  if (!Array.isArray(anc.relays)) {
+    anc.relays = []
+  }
+  const remain = getAnchorRemainingDrop(wf, anc)
+  const defaultDrop = Math.max(1, Math.round((remain || Number(wf?.height) || 10) / 2))
+  anc.relays.push({
+    dropM: defaultDrop,
+    category: 'artificial',
+    detail: '雙點',
+  })
+}
+
+/**
+ * 移除指定中繼站
+ */
+function removeAnchorRelay(anc, rIdx) {
+  if (!Array.isArray(anc?.relays)) return
+  anc.relays.splice(rIdx, 1)
 }
 
 /**
@@ -1591,6 +1769,8 @@ function addWaterfallAnchor(wf) {
     side: nextSide,
     category: 'artificial',
     detail: '雙點',
+    note: '',
+    relays: [],
   })
   syncLegacyAnchorFields(wf)
 }
@@ -1640,16 +1820,25 @@ function removeWaterfallHandline(wf, idx) {
 }
 
 /**
- * 格式化單筆固定點／步行摘要文字
+ * 格式化單筆固定點／步行摘要文字（含中繼分段與短備註）
  */
-function formatSingleAnchorLabel(anc, includeSeparator = true) {
+function formatSingleAnchorLabel(anc, wf, includeSeparator = true) {
   const detailText =
     anc.category === 'natural'
       ? `天然(${anc.detail || '繞樹'})`
       : anc.category === 'walk'
         ? `步行(${anc.detail || '下切'})`
         : `人工${anc.detail || '雙點'}`
-  return includeSeparator ? `${anc.side}・${detailText}` : `${anc.side} ${detailText}`
+  let relayPart = ''
+  if (Array.isArray(anc.relays) && anc.relays.length > 0) {
+    const segs = anc.relays.map((r) => `${Math.max(1, Number(r.dropM) || 0)}m中繼`)
+    const rem = getAnchorRemainingDrop(wf, anc)
+    if (rem > 0) segs.push(`${rem}m`)
+    relayPart = `[${segs.join('+')}]`
+  }
+  const notePart = anc.note ? `(${anc.note})` : ''
+  const sep = includeSeparator ? '・' : ' '
+  return `${anc.side}${sep}${detailText}${relayPart}${notePart}`
 }
 
 /**
@@ -1707,9 +1896,9 @@ function summarizeWaterfall(wf) {
   const list = Array.isArray(wf.anchors) ? wf.anchors : []
   let anchorSummary = '無固定點'
   if (list.length === 1) {
-    anchorSummary = formatSingleAnchorLabel(list[0], true)
+    anchorSummary = formatSingleAnchorLabel(list[0], wf, true)
   } else if (list.length > 1) {
-    anchorSummary = list.map((a) => formatSingleAnchorLabel(a, false)).join(' ／ ')
+    anchorSummary = list.map((a) => formatSingleAnchorLabel(a, wf, false)).join(' ／ ')
   }
   const hazardText = wf.baseHazards.length > 0 ? ` ｜ ⚠ ${wf.baseHazards.join('、')}` : ''
   return `${hlPrefix}${anchorSummary}${hazardText}`
@@ -3214,6 +3403,98 @@ onBeforeUnmount(() => {
 
 .anchor-select {
   min-width: 108px;
+}
+
+.anchor-item-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.anchor-note-input {
+  flex: 1 1 140px;
+  min-width: 120px;
+  max-width: 220px;
+}
+
+.btn-add-relay {
+  background-color: #faf5ff;
+  color: #7c3aed;
+  border: 1px solid #d8b4fe;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.btn-add-relay:hover {
+  background-color: #f3e8ff;
+  border-color: #c084fc;
+}
+
+.relay-sub-list {
+  margin-left: 16px;
+  padding-left: 10px;
+  border-left: 2.5px solid #c084fc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.relay-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.relay-badge {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #7c3aed;
+  white-space: nowrap;
+}
+
+.relay-drop-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.relay-drop-input {
+  width: 68px;
+  padding: 5px 8px;
+}
+
+.relay-select {
+  min-width: 96px;
+}
+
+.relay-remain-tag {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #6d28d9;
+  background-color: #f3e8ff;
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.relay-remain-tag.warn {
+  color: #b45309;
+  background-color: #fef3c7;
+}
+
+.btn-remove-relay {
+  width: 26px;
+  height: 26px;
+  font-size: 0.76rem;
 }
 
 .btn-remove-anchor {

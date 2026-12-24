@@ -1188,8 +1188,34 @@ def compute_topo_stats(items: list):
                 h = max(0.0, float(item.get("height") or 0))
             except (TypeError, ValueError):
                 h = 0.0
-            heights.append(h)
             is_bypass = item.get("shape") == "bypass"
+            # 若該瀑布全部垂降路線皆有設定岸別中繼站，則單段最長高度取最大分段；若任一岸直下則維持總高
+            pitch_h = h
+            if not is_bypass and h > 0 and isinstance(item.get("anchors"), list):
+                rappel_anchors = [
+                    a
+                    for a in item["anchors"]
+                    if isinstance(a, dict) and a.get("category") not in ("walk", "none")
+                ]
+                if rappel_anchors and all(
+                    isinstance(a.get("relays"), list) and len(a["relays"]) > 0
+                    for a in rappel_anchors
+                ):
+                    max_seg = 0.0
+                    for a in rappel_anchors:
+                        used = 0.0
+                        for r in a["relays"]:
+                            if isinstance(r, dict):
+                                try:
+                                    seg = max(0.0, float(r.get("dropM") or 0))
+                                except (TypeError, ValueError):
+                                    seg = 0.0
+                                max_seg = max(max_seg, seg)
+                                used += seg
+                        max_seg = max(max_seg, max(0.0, h - used))
+                    if max_seg > 0:
+                        pitch_h = max_seg
+            heights.append(pitch_h)
             tech_tags = item.get("techTags") if isinstance(item.get("techTags"), list) else []
             is_relay = not is_bypass and "中繼站" in tech_tags
             is_traverse = not is_bypass and ("橫移" in tech_tags or item.get("shape") == "traverse")

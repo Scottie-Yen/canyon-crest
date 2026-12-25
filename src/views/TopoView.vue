@@ -682,9 +682,37 @@
     <!-- 3. 下方全寬自動分頁 TOPO 圖紙 -->
     <TopoCanvas :route-info="routeInfo" :stats="stats" :items="items" />
 
+    <!-- 3.5 互動式 3D 峽谷地形動畫預覽（獨立元件，按需載入 Three.js） -->
+    <Topo3DViewer
+      v-if="is3DViewerOpen"
+      :route-info="routeInfo"
+      :stats="stats"
+      :items="items"
+      @close="is3DViewerOpen = false"
+    />
+
     <!-- 4. 右側固定垂直置中功能列（手機版自動改為底部橫排） -->
     <aside class="floating-toolbar" aria-label="功能列">
-      <!-- 0. 開啟全新空白 TOPO -->
+      <!-- 0. 3D 地形動畫預覽 -->
+      <button type="button" class="toolbar-btn toolbar-3d" @click="is3DViewerOpen = true">
+        <svg
+          class="toolbar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M12 2L2 7l10 5 10-5-10-5z" />
+          <path d="M2 17l10 5 10-5" />
+          <path d="M2 12l10 5 10-5" />
+        </svg>
+        <span class="mobile-label">3D</span>
+        <span class="toolbar-tooltip">3D 地形動畫預覽</span>
+      </button>
+
+      <!-- 0.5 開啟全新空白 TOPO -->
       <button type="button" class="toolbar-btn toolbar-new" @click="startNewTopo">
         <svg
           class="toolbar-icon"
@@ -995,10 +1023,22 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import TopoCanvas from '../components/TopoCanvas.vue'
 import FeatureHelpModal from '../components/FeatureHelpModal.vue'
 import { useAuth } from '../composables/useAuth'
+
+const Topo3DViewer = defineAsyncComponent(() => import('../components/Topo3DViewer.vue'))
+const is3DViewerOpen = ref(false)
 
 const { isGuest } = useAuth()
 
@@ -2760,6 +2800,17 @@ onBeforeUnmount(() => {
 .toolbar-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.toolbar-3d {
+  background-color: #0284c7;
+  color: #ffffff;
+  border-color: #0284c7;
+}
+
+.toolbar-3d:hover {
+  background-color: #0369a1;
+  border-color: #0369a1;
 }
 
 .toolbar-new {

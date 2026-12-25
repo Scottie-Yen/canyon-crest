@@ -50,6 +50,7 @@ canyon-crest/
 │   │   ├── RouteMap.vue            # GPX 工作台互動魯地圖
 │   │   ├── ElevationChart.vue      # GPX 互動高度剖面圖
 │   │   ├── TopoCanvas.vue          # 溪降 TOPO 自動分頁繪圖與匯出
+│   │   ├── Topo3DViewer.vue        # 溪降 TOPO 3D 互動峽谷導覽動畫（純 TOPO 示意＋選填掛載 GPX 20m DTM 真實峽谷）
 │   │   ├── RouteTagDropdown.vue    # 可即時打字搜尋的路線／山域標籤下拉選單（應對百條以上路線）
 │   │   └── FeatureHelpModal.vue    # 各功能頁標題旁「?」使用教學彈窗（依需求分類與使用步驟）
 │   ├── views/

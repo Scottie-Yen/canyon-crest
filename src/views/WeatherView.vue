@@ -1497,10 +1497,27 @@ async function fetchCatchmentForCurrentPoint(seq = pointQuerySeq) {
   }
 }
 
+function createTargetPinIcon() {
+  return L.divIcon({
+    className: "cc-target-pin-wrap",
+    html: `<svg class="cc-target-pin-svg" viewBox="0 0 32 42" width="32" height="42" aria-hidden="true">
+      <ellipse cx="16" cy="39.5" rx="6.5" ry="2.2" fill="rgba(15,23,42,0.26)" />
+      <path d="M16 2.5C9.65 2.5 4.5 7.65 4.5 14c0 8.2 10.1 22.8 11.1 24.2a.5.5 0 0 0 .8 0C17.4 36.8 27.5 22.2 27.5 14 27.5 7.65 22.35 2.5 16 2.5z" fill="#e11d48" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round" />
+      <circle cx="16" cy="14" r="4.6" fill="#ffffff" />
+    </svg>`,
+    iconSize: [32, 42],
+    iconAnchor: [16, 39],
+    tooltipAnchor: [14, -24]
+  });
+}
+
 function renderPointOnMap(lat, lon, shouldPan = true) {
   if (!mapInstance) return;
   if (!targetMarker) {
-    targetMarker = L.marker([lat, lon], { draggable: !activeSnapshot.value }).addTo(mapInstance);
+    targetMarker = L.marker([lat, lon], {
+      icon: createTargetPinIcon(),
+      draggable: !activeSnapshot.value
+    }).addTo(mapInstance);
     targetMarker.on("dragend", (ev) => {
       if (activeSnapshot.value) return;
       const pos = ev.target.getLatLng();
@@ -5465,6 +5482,16 @@ onBeforeUnmount(() => {
 }
 
 /* 地圖上的測站編號與名稱標籤 */
+:deep(.cc-target-pin-wrap) {
+  background: transparent;
+  border: none;
+}
+
+:deep(.cc-target-pin-svg) {
+  display: block;
+  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.28));
+}
+
 :deep(.cc-st-icon-wrap) {
   background: transparent;
   border: none;

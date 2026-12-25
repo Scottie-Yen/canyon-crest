@@ -16,7 +16,10 @@ import { useAuth } from "../composables/useAuth";
 
 const { isGuest } = useAuth();
 
-const activeMainTab = ref("overview"); // "overview" | "point"
+const activeMainTab = ref("weather"); // "weather" | "hydrology" | "cwa"
+const isPointTab = computed(
+  () => activeMainTab.value === "weather" || activeMainTab.value === "hydrology"
+);
 
 // ===== 全台警特報與設定狀態 =====
 const overviewLoading = ref(false);
@@ -282,10 +285,13 @@ const pointData = ref(null);
 
 const catchmentLoading = ref(false);
 const catchmentData = ref(null);
+const catchmentCoordKey = ref("");
+const pointElevationM = ref(null);
 const townElevationM = ref(null);
+let pointQuerySeq = 0;
 
 const forecastMode = ref("3d"); // "3d" | "7d"
-const reportTab = ref("hydrology"); // "hydrology" | "forecast" | "cloud"
+const weatherReportTab = ref("forecast"); // "forecast" | "cloud"
 const cloudRangeMode = ref("3d"); // "3d" | "7d"
 const cloudTimeIdx = ref(0);
 const selectedOmModel = ref("best_match");
@@ -298,7 +304,6 @@ const compareMetric = ref("rain"); // "all" | "rain" | "wind" | "rh" | "temp"
 const compareRange = ref("3d"); // "3d" | "7d"
 const compareDateFilter = ref("all"); // "all" | "YYYY-MM-DD"
 const gpsLoading = ref(false);
-const showCatchmentLayer = ref(true);
 
 // ===== 個人天氣快照與事後復盤（僅限正式會員本人存取） =====
 const SNAPSHOT_CHART_GROUPS = [
@@ -603,10 +608,13 @@ const activeForecast = computed(
   () => pointData.value?.forecast_3d || pointData.value?.forecast_7d || null
 );
 
-// 點位 20m DTM 海拔與對應登山高度層
-const effectiveElevationM = computed(() =>
-  catchmentData.value?.ok ? catchmentData.value.elevationM : null
-);
+// 點位 20m DTM 海拔與對應登山高度層（定點天氣僅取海拔不產集水區，定點水文由集水區圖磚一併取得）
+const effectiveElevationM = computed(() => {
+  if (pointElevationM.value !== null && pointElevationM.value !== undefined) {
+    return pointElevationM.value;
+  }
+  return catchmentData.value?.ok ? catchmentData.value.elevationM : null;
+});
 
 const autoMatchedLevel = computed(() => {
   const ptEle = effectiveElevationM.value;
@@ -969,10 +977,7 @@ function setCloudRangeMode(mode) {
 // 4 個國際數值模式（ECMWF / GFS / JMA / ICON）並排比對摘要
 const modelCompareRows = computed(() => {
   const map = omModelsMap.value || {};
-  const ptEle =
-    catchmentData.value?.ok && catchmentData.value.elevationM !== null
-      ? catchmentData.value.elevationM
-      : null;
+  const ptEle = effectiveElevationM.value;
   let matchedLevel = MOUNTAIN_LEVELS[2];
   if (ptEle !== null) {
     matchedLevel = MOUNTAIN_LEVELS.reduce((best, lv) =>
@@ -1387,7 +1392,6 @@ function initPointMap() {
   moiOsmLayer.addTo(mapInstance);
 
   catchmentOverlay = createCatchmentOverlayLayer(L);
-  catchmentOverlay.addTo(mapInstance);
 
   L.control
     .layers(
@@ -1421,26 +1425,75 @@ function initPointMap() {
   // 若切換分頁前已選過座標，重新畫到地圖上
   if (selectedPoint.value) {
     renderPointOnMap(selectedPoint.value.lat, selectedPoint.value.lon, true);
-    renderStationsOnMap();
-    if (catchmentData.value?.ok) {
-      updateTargetCatchmentTooltip(catchmentData.value);
-      renderFunnelCircle(
-        selectedPoint.value.lat,
-        selectedPoint.value.lon,
-        catchmentData.value.funnelRadiusM
-      );
+  }
+  syncMapModeVisuals();
+}
+
+function getCoordKey(lat, lon) {
+  return `${Number(lat).toFixed(5)},${Number(lon).toFixed(5)}`;
+}
+
+function syncMapModeVisuals() {
+  if (!mapInstance) return;
+  const isHydro = activeMainTab.value === "hydrology";
+
+  // 1. 集水區水系圖層：僅「定點水文查詢」顯示，「定點天氣查詢」隱藏
+  if (catchmentOverlay) {
+    if (isHydro) {
+      if (!mapInstance.hasLayer(catchmentOverlay)) {
+        catchmentOverlay.addTo(mapInstance);
+      }
+    } else if (mapInstance.hasLayer(catchmentOverlay)) {
+      mapInstance.removeLayer(catchmentOverlay);
     }
+  }
+
+  // 2. 測站標記（氣象／雨量／水位站）：僅「定點水文查詢」顯示
+  if (isHydro) {
+    renderStationsOnMap();
+  } else if (stationsLayerGroup) {
+    stationsLayerGroup.clearLayers();
+    stationMarkerMap = new Map();
+  }
+
+  // 3. 點位集水區面積標籤與等值集水圓：僅「定點水文查詢」顯示
+  if (isHydro && selectedPoint.value && catchmentData.value?.ok) {
+    updateTargetCatchmentTooltip(catchmentData.value);
+    renderFunnelCircle(
+      selectedPoint.value.lat,
+      selectedPoint.value.lon,
+      catchmentData.value.funnelRadiusM || 0
+    );
+  } else {
+    if (targetMarker) {
+      targetMarker.unbindTooltip();
+    }
+    renderFunnelCircle(0, 0, 0);
   }
 }
 
-function toggleCatchmentOverlay() {
-  if (!mapInstance || !catchmentOverlay) return;
-  if (mapInstance.hasLayer(catchmentOverlay)) {
-    mapInstance.removeLayer(catchmentOverlay);
-    showCatchmentLayer.value = false;
-  } else {
-    catchmentOverlay.addTo(mapInstance);
-    showCatchmentLayer.value = true;
+async function fetchCatchmentForCurrentPoint(seq = pointQuerySeq) {
+  if (!selectedPoint.value || activeSnapshot.value) return;
+  const { lat, lon } = selectedPoint.value;
+  const key = getCoordKey(lat, lon);
+  if (catchmentCoordKey.value === key && catchmentData.value) {
+    syncMapModeVisuals();
+    return;
+  }
+  catchmentLoading.value = true;
+  try {
+    const res = await sampleCatchmentAndElevation(lat, lon);
+    if (seq !== pointQuerySeq) return;
+    catchmentData.value = res;
+    catchmentCoordKey.value = key;
+    if (res?.ok && res.elevationM !== null && res.elevationM !== undefined) {
+      pointElevationM.value = res.elevationM;
+    }
+    syncMapModeVisuals();
+  } finally {
+    if (seq === pointQuerySeq) {
+      catchmentLoading.value = false;
+    }
   }
 }
 
@@ -1839,6 +1892,7 @@ async function queryCoordinate(
   shouldPan = true,
   saveToHistory = false
 ) {
+  const seq = ++pointQuerySeq;
   if (activeSnapshot.value) {
     activeSnapshot.value = null;
     liveStateBackup.value = null;
@@ -1856,31 +1910,35 @@ async function queryCoordinate(
   omModelsMap.value = {};
   omModelsError.value = "";
   omModelsCoordKey.value = "";
+  catchmentData.value = null;
+  catchmentCoordKey.value = "";
+  catchmentLoading.value = false;
+  pointElevationM.value = null;
 
   renderPointOnMap(lat, lon, shouldPan);
+  syncMapModeVisuals();
 
   const modelsPromise =
     selectedOmModel.value !== "best_match" || showModelCompare.value
       ? loadOpenMeteoModels(true)
       : Promise.resolve();
 
-  // 同時非同步查詢：1. 集水區觀察員 RGB 圖磚  2. 後端 CWA + 水利署整合 API
-  catchmentLoading.value = true;
+  // 定點水文查詢：讀取集水區觀察員 RGB 圖磚（含集水面積＋20m DTM 海拔）
+  // 定點天氣查詢：不產生集水區，僅快速取 20m DTM 海拔供氣溫校正與登山高度層對應
   pointLoading.value = true;
 
-  const catchmentPromise = sampleCatchmentAndElevation(lat, lon)
-    .then((res) => {
-      catchmentData.value = res;
-      updateTargetCatchmentTooltip(res);
-      if (res?.ok && res.funnelRadiusM > 0) {
-        renderFunnelCircle(lat, lon, res.funnelRadiusM);
-      } else {
-        renderFunnelCircle(lat, lon, 0);
-      }
-    })
-    .finally(() => {
-      catchmentLoading.value = false;
-    });
+  const terrainPromise =
+    activeMainTab.value === "hydrology"
+      ? fetchCatchmentForCurrentPoint(seq)
+      : sampleElevationOnly(lat, lon)
+          .then((ele) => {
+            if (seq !== pointQuerySeq) return;
+            pointElevationM.value = ele;
+          })
+          .catch(() => {
+            if (seq !== pointQuerySeq) return;
+            pointElevationM.value = null;
+          });
 
   const apiPromise = fetch(
     `/api/weather/point?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
@@ -1888,12 +1946,13 @@ async function queryCoordinate(
   )
     .then(async (res) => {
       const data = await res.json();
+      if (seq !== pointQuerySeq) return;
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "查詢點位氣象失敗");
       }
       cwaConfigured.value = Boolean(data.cwa_configured);
       pointData.value = data;
-      renderStationsOnMap();
+      syncMapModeVisuals();
 
       // 僅記錄使用者透過搜尋欄查詢／點選的地點，直接點地圖、拖曳或 GPS 定位不加入快捷紀錄
       if (saveToHistory) {
@@ -1905,19 +1964,25 @@ async function queryCoordinate(
       // 同步讀取鄉鎮預報代表點的 20m DTM 海拔，讓海拔氣溫校正不重複扣除
       const refFc = data.forecast_3d || data.forecast_7d;
       if (refFc?.town_lat && refFc?.town_lon) {
-        townElevationM.value = await sampleElevationOnly(refFc.town_lat, refFc.town_lon);
+        const twEle = await sampleElevationOnly(refFc.town_lat, refFc.town_lon);
+        if (seq === pointQuerySeq) {
+          townElevationM.value = twEle;
+        }
       } else {
         townElevationM.value = null;
       }
     })
     .catch((err) => {
+      if (seq !== pointQuerySeq) return;
       pointError.value = err.message || "查詢失敗，請稍後再試";
     })
     .finally(() => {
-      pointLoading.value = false;
+      if (seq === pointQuerySeq) {
+        pointLoading.value = false;
+      }
     });
 
-  await Promise.allSettled([catchmentPromise, apiPromise, modelsPromise]);
+  await Promise.allSettled([terrainPromise, apiPromise, modelsPromise]);
 }
 
 function handleSearchInput() {
@@ -2317,7 +2382,7 @@ async function submitSaveSnapshot() {
         location_label: selectedPoint.value?.label || "",
         lat: selectedPoint.value?.lat ?? null,
         lon: selectedPoint.value?.lon ?? null,
-        elevation_m: catchmentData.value?.elevationM ?? null,
+        elevation_m: effectiveElevationM.value ?? null,
         note: snapFormNote.value.trim(),
         point_data: pointData.value || {},
         catchment_data: catchmentData.value || {},
@@ -2371,6 +2436,8 @@ async function openSnapshotReplay(snapSummary) {
         selectedPoint: selectedPoint.value ? { ...selectedPoint.value } : null,
         pointData: pointData.value,
         catchmentData: catchmentData.value,
+        catchmentCoordKey: catchmentCoordKey.value,
+        pointElevationM: pointElevationM.value,
         omModelsMap: omModelsMap.value,
         omModelsCoordKey: omModelsCoordKey.value
       };
@@ -2413,10 +2480,10 @@ async function openSnapshotReplay(snapSummary) {
     }
 
     // 盡量留在原本所在的頁籤，僅當目前頁籤在此快照無資料時才切到有資料的頁籤
-    if (activeMainTab.value === "overview" && !hasCharts && hasPoint) {
-      activeMainTab.value = "point";
-    } else if (activeMainTab.value === "point" && !hasPoint && hasCharts) {
-      activeMainTab.value = "overview";
+    if (activeMainTab.value === "cwa" && !hasCharts && hasPoint) {
+      activeMainTab.value = "weather";
+    } else if (isPointTab.value && !hasPoint && hasCharts) {
+      activeMainTab.value = "cwa";
     }
 
     if (hasPoint) {
@@ -2431,6 +2498,13 @@ async function openSnapshotReplay(snapSummary) {
         snap.catchment_data && Object.keys(snap.catchment_data).length > 0
           ? snap.catchment_data
           : null;
+      catchmentCoordKey.value = catchmentData.value ? getCoordKey(snap.lat, snap.lon) : "";
+      pointElevationM.value =
+        snap.elevation_m !== null && snap.elevation_m !== undefined
+          ? snap.elevation_m
+          : catchmentData.value?.ok
+            ? catchmentData.value.elevationM
+            : null;
       omModelsMap.value =
         snap.models_data && typeof snap.models_data === "object" ? snap.models_data : {};
       omModelsCoordKey.value = `${Number(snap.lat).toFixed(3)},${Number(snap.lon).toFixed(3)}`;
@@ -2439,20 +2513,18 @@ async function openSnapshotReplay(snapSummary) {
         : Object.keys(omModelsMap.value)[0] || "best_match";
       cloudTimeIdx.value = 0;
 
-      if (activeMainTab.value === "point") {
+      if (isPointTab.value) {
         await nextTick();
         if (!mapInstance) initPointMap();
         renderPointOnMap(snap.lat, snap.lon, true);
-        renderStationsOnMap();
-        if (catchmentData.value?.ok) {
-          updateTargetCatchmentTooltip(catchmentData.value);
-          renderFunnelCircle(snap.lat, snap.lon, catchmentData.value.funnelRadiusM || 0);
-        }
+        syncMapModeVisuals();
       }
     } else {
       selectedPoint.value = null;
       pointData.value = null;
       catchmentData.value = null;
+      catchmentCoordKey.value = "";
+      pointElevationM.value = null;
       omModelsMap.value = {};
     }
 
@@ -2478,16 +2550,19 @@ function exitSnapshotReplay() {
     selectedPoint.value = backup.selectedPoint;
     pointData.value = backup.pointData;
     catchmentData.value = backup.catchmentData;
+    catchmentCoordKey.value = backup.catchmentCoordKey || "";
+    pointElevationM.value = backup.pointElevationM ?? null;
     omModelsMap.value = backup.omModelsMap || {};
     omModelsCoordKey.value = backup.omModelsCoordKey || "";
     if (backup.selectedPoint && mapInstance) {
       renderPointOnMap(backup.selectedPoint.lat, backup.selectedPoint.lon, true);
-      renderStationsOnMap();
+      syncMapModeVisuals();
     } else if (targetMarker?.dragging) {
       targetMarker.dragging.enable();
+      syncMapModeVisuals();
     }
     if (
-      activeMainTab.value === "overview" &&
+      activeMainTab.value === "cwa" &&
       activeCategory.value !== "moisture" &&
       !categoryCache.value[activeCategory.value]?.length
     ) {
@@ -2495,6 +2570,7 @@ function exitSnapshotReplay() {
     }
   } else if (targetMarker?.dragging) {
     targetMarker.dragging.enable();
+    syncMapModeVisuals();
   }
   showWxToast("已回到即時氣象查詢");
 }
@@ -2559,29 +2635,24 @@ async function deleteWeatherSnapshot(snap) {
 }
 
 watch(activeMainTab, async (tab) => {
-  if (tab === "point") {
+  if (tab === "weather" || tab === "hydrology") {
     await nextTick();
     if (!mapInstance) {
       initPointMap();
     } else {
       mapInstance.invalidateSize(false);
       if (selectedPoint.value) {
-        renderPointOnMap(selectedPoint.value.lat, selectedPoint.value.lon, true);
-        renderStationsOnMap();
-        if (catchmentData.value?.ok) {
-          updateTargetCatchmentTooltip(catchmentData.value);
-          renderFunnelCircle(
-            selectedPoint.value.lat,
-            selectedPoint.value.lon,
-            catchmentData.value.funnelRadiusM || 0
-          );
-        }
+        renderPointOnMap(selectedPoint.value.lat, selectedPoint.value.lon, false);
       }
+      syncMapModeVisuals();
+    }
+    if (tab === "hydrology" && selectedPoint.value && !activeSnapshot.value) {
+      fetchCatchmentForCurrentPoint();
     }
   }
 });
 
-onMounted(() => {
+onMounted(async () => {
   loadOverview();
   loadWeatherHistory();
   if (!isGuest.value) {
@@ -2589,6 +2660,10 @@ onMounted(() => {
   }
   document.addEventListener("click", handleDocumentClick);
   document.addEventListener("keydown", handleWeatherKeydown);
+  if (isPointTab.value) {
+    await nextTick();
+    initPointMap();
+  }
 });
 
 onBeforeUnmount(() => {
@@ -2725,40 +2800,52 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 兩大主頁籤（快照模式下僅開放該快照有封存的分頁） -->
-    <div class="main-tab-bar" role="tablist">
+    <!-- 三大主頁籤（快照模式下僅開放該快照有封存的分頁） -->
+    <div class="main-tab-bar" role="tablist" aria-label="氣象與水文功能分類">
       <button
         type="button"
         role="tab"
-        :aria-selected="activeMainTab === 'overview'"
-        :disabled="isSnapshotMode && !snapshotHasCharts"
-        :title="isSnapshotMode && !snapshotHasCharts ? '此快照未封存全台氣象圖資' : ''"
-        :class="['main-tab-btn', { active: activeMainTab === 'overview' }]"
-        @click="(!isSnapshotMode || snapshotHasCharts) && (activeMainTab = 'overview')"
+        :aria-selected="activeMainTab === 'weather'"
+        :disabled="isSnapshotMode && !snapshotHasPoint"
+        :title="isSnapshotMode && !snapshotHasPoint ? '此快照未封存定點天氣資料' : ''"
+        :class="['main-tab-btn', { active: activeMainTab === 'weather' }]"
+        @click="(!isSnapshotMode || snapshotHasPoint) && (activeMainTab = 'weather')"
       >
-        全台氣象圖資
+        定點天氣查詢
+        <template v-if="isSnapshotMode && !snapshotHasPoint">（無快照）</template>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="activeMainTab === 'hydrology'"
+        :disabled="isSnapshotMode && !snapshotHasPoint"
+        :title="isSnapshotMode && !snapshotHasPoint ? '此快照未封存定點水文資料' : ''"
+        :class="['main-tab-btn', { active: activeMainTab === 'hydrology' }]"
+        @click="(!isSnapshotMode || snapshotHasPoint) && (activeMainTab = 'hydrology')"
+      >
+        定點水文查詢
+        <template v-if="isSnapshotMode && !snapshotHasPoint">（無快照）</template>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="activeMainTab === 'cwa'"
+        :disabled="isSnapshotMode && !snapshotHasCharts"
+        :title="isSnapshotMode && !snapshotHasCharts ? '此快照未封存中央氣象局圖資' : ''"
+        :class="['main-tab-btn', { active: activeMainTab === 'cwa' }]"
+        @click="(!isSnapshotMode || snapshotHasCharts) && (activeMainTab = 'cwa')"
+      >
+        中央氣象局
         <template v-if="isSnapshotMode">
           （{{ snapshotHasCharts ? `${snapshotChartsList.length} 張` : "無快照" }}）
         </template>
       </button>
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="activeMainTab === 'point'"
-        :disabled="isSnapshotMode && !snapshotHasPoint"
-        :title="isSnapshotMode && !snapshotHasPoint ? '此快照未封存定點測站與水文資料' : ''"
-        :class="['main-tab-btn', { active: activeMainTab === 'point' }]"
-        @click="(!isSnapshotMode || snapshotHasPoint) && (activeMainTab = 'point')"
-      >
-        定點測站與水文查詢
-        <template v-if="isSnapshotMode && !snapshotHasPoint">（無快照）</template>
-      </button>
     </div>
 
     <!-- =================================================== -->
-    <!-- 分頁一：全台氣象圖資（雷達／雨量／預報／氣壓／衛星／波浪／颱風） -->
+    <!-- 分頁三：中央氣象局（雷達／雨量／預報／氣壓／水氣／衛星／波浪／颱風） -->
     <!-- =================================================== -->
-    <section v-show="activeMainTab === 'overview'" class="overview-panel">
+    <section v-show="activeMainTab === 'cwa'" class="overview-panel">
       <div class="cat-strip">
         <button
           v-for="cat in MAP_CATEGORIES"
@@ -3049,9 +3136,9 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- =================================================== -->
-    <!-- 分頁二：定點測站與水文查詢（魯地圖＋座標／名稱＋CWA＋水利署＋集水區） -->
+    <!-- 分頁一／二共用定點查詢區（定點天氣查詢／定點水文查詢） -->
     <!-- =================================================== -->
-    <section v-show="activeMainTab === 'point'" class="point-panel">
+    <section v-show="isPointTab" class="point-panel">
       <!-- 四合一搜尋列（僅即時模式顯示；快照模式鎖定為該快照點位） -->
       <div v-if="!isSnapshotMode" class="search-card">
         <div ref="searchBoxRef" class="search-input-wrap">
@@ -3151,18 +3238,25 @@ onBeforeUnmount(() => {
                 <strong>{{ selectedPoint.label }}</strong>
                 <span class="coord-mono">
                   {{ selectedPoint.lat.toFixed(4) }}, {{ selectedPoint.lon.toFixed(4) }}
+                  <template v-if="effectiveElevationM !== null && effectiveElevationM !== undefined">
+                    · 海拔 {{ effectiveElevationM }} m
+                  </template>
                   <template v-if="selectedTwd97">
                     · TWD97 ({{ selectedTwd97.x }}, {{ selectedTwd97.y }})
                   </template>
                 </span>
               </template>
               <span v-else class="coord-placeholder">
-                直接點擊地圖任意位置，即可查詢測站雨量、水位與集水區面積
+                {{
+                  activeMainTab === "hydrology"
+                    ? "直接點擊地圖任意位置，即可查詢測站雨量、水位與集水區面積"
+                    : "直接點擊地圖任意位置，即可查詢 7 天戶外行前預報與高空雲霧風速"
+                }}
               </span>
             </div>
             <div class="map-bar-btns">
               <button
-                v-if="selectedPoint && pointData"
+                v-if="activeMainTab === 'hydrology' && selectedPoint && pointData"
                 type="button"
                 class="btn btn-sm btn-outline"
                 title="縮放地圖同時檢視查詢點與所有鄰近測站"
@@ -3183,7 +3277,7 @@ onBeforeUnmount(() => {
 
           <div ref="mapContainerRef" class="leaflet-box"></div>
 
-          <div class="map-legend-bar">
+          <div v-if="activeMainTab === 'hydrology'" class="map-legend-bar">
             <span><i class="lg-dot lg-weather"></i> 氣 氣象站</span>
             <span><i class="lg-dot lg-rain"></i> 雨 純雨量站</span>
             <span><i class="lg-dot lg-wra"></i> 水 水利署水位站</span>
@@ -3207,39 +3301,8 @@ onBeforeUnmount(() => {
           <template v-else>
             <p v-if="pointError" class="error-banner">{{ pointError }}</p>
 
-            <!-- 右側報告分頁切換（減少單頁資訊量） -->
-            <div class="report-tab-bar" role="tablist" aria-label="定點資訊分類">
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="reportTab === 'hydrology'"
-                :class="['report-tab-btn', { active: reportTab === 'hydrology' }]"
-                @click="reportTab = 'hydrology'"
-              >
-                水文與實測
-              </button>
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="reportTab === 'forecast'"
-                :class="['report-tab-btn', { active: reportTab === 'forecast' }]"
-                @click="reportTab = 'forecast'"
-              >
-                戶外行前預報
-              </button>
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="reportTab === 'cloud'"
-                :class="['report-tab-btn', { active: reportTab === 'cloud' }]"
-                @click="reportTab = 'cloud'"
-              >
-                雲霧與風
-              </button>
-            </div>
-
-            <!-- 分頁 1：水文與實測（風險燈號＋集水區＋氣象／純雨量站＋水利署水位站） -->
-            <template v-if="reportTab === 'hydrology'">
+            <!-- 分頁二：定點水文查詢（風險燈號＋集水區＋氣象／純雨量站＋水利署水位站） -->
+            <template v-if="activeMainTab === 'hydrology'">
             <!-- 1. 溪降／溯溪雨量風險燈號卡 -->
             <div
               v-if="pointData?.risk && cwaConfigured"
@@ -3467,8 +3530,31 @@ onBeforeUnmount(() => {
             </div>
             </template>
 
-            <!-- 分頁 2：戶外行前預報（固定 7 天：前 3 天逐 3h ＋ 第 4～7 天早晚） -->
-            <div v-else-if="reportTab === 'forecast'" class="report-card">
+            <!-- 分頁一：定點天氣查詢（戶外行前預報／雲霧與風，不含集水區） -->
+            <template v-else>
+              <div class="report-tab-bar" role="tablist" aria-label="定點天氣資訊分類">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="weatherReportTab === 'forecast'"
+                  :class="['report-tab-btn', { active: weatherReportTab === 'forecast' }]"
+                  @click="weatherReportTab = 'forecast'"
+                >
+                  戶外行前預報
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="weatherReportTab === 'cloud'"
+                  :class="['report-tab-btn', { active: weatherReportTab === 'cloud' }]"
+                  @click="weatherReportTab = 'cloud'"
+                >
+                  雲霧與風
+                </button>
+              </div>
+
+              <!-- 子分頁 1：戶外行前預報（固定 7 天：前 3 天逐 3h ＋ 第 4～7 天早晚） -->
+              <div v-if="weatherReportTab === 'forecast'" class="report-card">
               <div class="card-head-row">
                 <div>
                   <h2 class="card-title">
@@ -3944,6 +4030,7 @@ onBeforeUnmount(() => {
                 </p>
               </template>
             </div>
+            </template>
           </template>
         </div>
       </div>
@@ -4299,7 +4386,7 @@ onBeforeUnmount(() => {
             📍 將同步封存定點「<strong>{{ selectedPoint.label }}</strong>」之最近 3 氣象站實測、水利署水位、集水區面積、7 天預報與 <strong>4 大國際模型（ECMWF／GFS／JMA／ICON）逐 3h 資料</strong>。
           </div>
           <div v-else class="snap-point-summary muted">
-            ℹ️ 目前尚未查詢定點座標，這次將只保存下方勾選的中央氣象署圖資；若想同時記錄山頭／溪谷數值，可先到「定點測站與水文查詢」點選地點再儲存。
+            ℹ️ 目前尚未查詢定點座標，這次將只保存下方勾選的中央氣象署圖資；若想同時記錄山頭／溪谷數值，可先到「定點天氣查詢」或「定點水文查詢」點選地點再儲存。
           </div>
 
           <p v-if="snapshotSaveError" class="snap-error-banner">{{ snapshotSaveError }}</p>
@@ -4700,15 +4787,15 @@ onBeforeUnmount(() => {
   margin-top: 2px;
 }
 
-/* 兩大主頁籤 */
+/* 三大主頁籤 */
 .main-tab-bar {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
   background-color: #e2e8f0;
   padding: 4px;
   border-radius: 12px;
-  max-width: 440px;
+  max-width: 560px;
 }
 
 .main-tab-btn {
@@ -5916,7 +6003,7 @@ onBeforeUnmount(() => {
 
 .report-tab-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   background-color: #e2e8f0;
   padding: 4px;
@@ -6833,6 +6920,11 @@ onBeforeUnmount(() => {
   }
   .main-tab-bar {
     max-width: none;
+    gap: 4px;
+  }
+  .main-tab-btn {
+    padding: 8px 6px;
+    font-size: 0.82rem;
   }
   .report-tab-btn {
     padding: 7px 6px;

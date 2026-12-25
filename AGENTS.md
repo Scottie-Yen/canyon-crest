@@ -59,7 +59,7 @@ canyon-crest/
 │   │   ├── TopoView.vue            # 溪降 TOPO 剖面圖產生器（HandLine、多岸別固定點／步行通過、單選技術標註、雲端共享、JSON、圖卡匯出）
 │   │   ├── SunriverPlannerView.vue # 百岳上河行程規劃與時間試算（26 條路線、動態公式 Excel）
 │   │   ├── SegmentStatsView.vue    # 路段時間預測資料庫（眾包 GPX 任意兩點查詢含跨軌拼接與反向地形推估＋多日行程規劃）
-│   │   ├── WeatherView.vue         # 氣象與水文整合查詢（全台圖資＋Windy 水氣＋定點 7 天／4 模型比對＋個人天氣快照復盤）
+│   │   ├── WeatherView.vue         # 氣象與水文整合查詢（三大分頁：定點天氣查詢［不含集水區］／定點水文查詢［水文與實測＋集水區］／中央氣象局［全台圖資＋Windy 水氣］＋個人天氣快照復盤）
 │   │   ├── TechNotesView.vue       # 個人技術筆記（Markdown 圖文編輯含 Ctrl+Z／圖片縮放並排／標籤自動補全＋自動目錄＋三段權限與常用分享群組）
 │   │   ├── FeedbackView.vue        # 意見回報（三狀態、對話疊加、提案人按「已解決」結案）
 │   │   ├── ProfileView.vue         # 個人資料、登山安全聯絡資訊與大頭照（異動自動留存 Log）

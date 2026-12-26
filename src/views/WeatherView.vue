@@ -4191,8 +4191,8 @@ onBeforeUnmount(() => {
           <template v-else>
             <p v-if="pointError" class="error-banner">{{ pointError }}</p>
 
-            <!-- 頂部精簡「即時觀測站」實況卡（於天氣預報／雲霧與風常駐，一查點位先看當下幾度與是否下雨） -->
-            <div v-if="weatherReportTab !== 'hydrology'" class="live-obs-card">
+            <!-- 頂部固定「即時觀測站」實況卡（天氣預報／雲霧與風／水文與集水區皆常駐顯示） -->
+            <div class="live-obs-card">
               <div class="live-obs-head">
                 <div class="live-obs-title-wrap">
                   <span class="live-obs-pill">即時觀測站</span>
@@ -5918,12 +5918,12 @@ onBeforeUnmount(() => {
 /* 三大主頁籤 */
 .main-tab-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   background-color: #e2e8f0;
   padding: 4px;
   border-radius: 12px;
-  max-width: 560px;
+  max-width: 480px;
 }
 
 .main-tab-btn {
@@ -7141,7 +7141,7 @@ onBeforeUnmount(() => {
 
 .report-tab-bar {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   background-color: #e2e8f0;
   padding: 4px;

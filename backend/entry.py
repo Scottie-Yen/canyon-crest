@@ -3040,12 +3040,33 @@ class Default(WorkerEntrypoint):
         req_model = (qs.get("model") or ["best_match"])[0].strip()
         model_key = req_model if req_model in OPEN_METEO_MODELS else "best_match"
 
-        results = await asyncio.gather(
-            *[
-                self.fetch_open_meteo_for_model(pk["lat"], pk["lon"], model_key)
-                for pk in TAIWAN_SNOWLINE_PEAKS
-            ]
-        )
+        api_key = self.get_cwa_api_key()
+        peak_coros = [
+            self.fetch_open_meteo_for_model(pk["lat"], pk["lon"], model_key)
+            for pk in TAIWAN_SNOWLINE_PEAKS
+        ]
+        if api_key:
+            gathered = await asyncio.gather(
+                self.fetch_cwa_fileapi("O-A0038-001", ttl_sec=300),
+                *peak_coros,
+            )
+            temp_raw, temp_err = gathered[0]
+            results = gathered[1:]
+        else:
+            temp_raw, temp_err = None, "尚未設定 CWA_API_KEY"
+            results = await asyncio.gather(*peak_coros)
+
+        temp_meta = extract_cwa_image_meta(temp_raw) if temp_raw else {}
+        cwa_temp_map = {
+            "key": "O-A0038-001",
+            "dataset_id": "O-A0038-001",
+            "short_title": "即時溫度分布圖",
+            "title": "中央氣象署・全台灣即時溫度分布圖",
+            "url": temp_meta.get("url") or "",
+            "issued_at": temp_meta.get("issued_at") or "",
+            "description": temp_meta.get("description") or "",
+            "error": "" if temp_meta.get("url") else (temp_err or "目前無最新溫度分布圖"),
+        }
 
         peaks_out = []
         lowest_now_m = None
@@ -3188,6 +3209,8 @@ class Default(WorkerEntrypoint):
         return json_response(
             {
                 "ok": True,
+                "cwa_configured": bool(api_key),
+                "cwa_temp_map": cwa_temp_map,
                 "model": model_key,
                 "model_label": OPEN_METEO_MODELS[model_key]["label"],
                 "generated_at": datetime.now(TW_TZ).isoformat(),

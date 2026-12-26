@@ -103,10 +103,12 @@ const snowlineLoading = ref(false);
 const snowlineError = ref("");
 const snowlineCache = ref({});
 const selectedSnowPeakId = ref("hehuan");
-const snowWindyOverlay = ref("snowAccu"); // "snowAccu" | "snowcover" | "ptype" | "temp"
+const snowPeakFilter = ref("active"); // "active"（僅可能下雪／結冰山區）| "all"（全部 7 座指標山區）
+const snowWindyOverlay = ref("deg0"); // "deg0" | "snowAccu" | "snowcover" | "ptype" | "temp"
 const snowWindyProduct = ref("ecmwf"); // "ecmwf" | "gfs" | "icon"
 
 const SNOW_WINDY_OVERLAYS = [
+  { id: "deg0", label: "0°C 線（雪線高度）" },
   { id: "snowAccu", label: "未來降雪量" },
   { id: "snowcover", label: "積雪深度" },
   { id: "ptype", label: "雨雪型態" },
@@ -121,8 +123,8 @@ const windySnowUrl = computed(() => {
     detailLat: "23.700",
     detailLon: "121.000",
     width: "900",
-    height: "520",
-    zoom: "8",
+    height: "540",
+    zoom: "7",
     level,
     overlay: snowWindyOverlay.value,
     product: snowWindyProduct.value,
@@ -142,11 +144,23 @@ const windySnowUrl = computed(() => {
 });
 
 const windySnowFullLink = computed(
-  () => `https://www.windy.com/?${snowWindyOverlay.value},23.70,121.00,8`
+  () => `https://www.windy.com/?${snowWindyOverlay.value},23.70,121.00,7`
 );
 
+const snowAlertPeaks = computed(() =>
+  (snowlineData.value?.peaks || []).filter((p) => p.snow_risk && p.snow_risk !== "none")
+);
+
+const visibleSnowPeaks = computed(() => {
+  const all = snowlineData.value?.peaks || [];
+  if (snowPeakFilter.value === "active") {
+    return snowAlertPeaks.value;
+  }
+  return all;
+});
+
 const selectedSnowPeak = computed(() => {
-  const list = snowlineData.value?.peaks || [];
+  const list = visibleSnowPeaks.value.length ? visibleSnowPeaks.value : snowlineData.value?.peaks || [];
   if (!list.length) return null;
   return list.find((p) => p.id === selectedSnowPeakId.value) || list[0];
 });
@@ -3374,11 +3388,106 @@ onBeforeUnmount(() => {
           </p>
         </template>
 
-        <!-- 雪線／0°C 線（全台主要高山 0°C 凍結線高度、降雪訊號與 Windy 雪訊地圖） -->
+        <!-- 雪線／0°C 線（上方：全台灣 0°C 線互動地圖；下方：可能下雪／結冰山區監測） -->
         <template v-else-if="!isSnapshotMode && activeCategory === 'snowline'">
-          <div class="snowline-head-bar">
+          <!-- 上方主角：全台灣 0°C 線與降雪互動地圖 -->
+          <div class="moisture-toolbar">
             <div class="moisture-ctrl-group">
-              <span class="moisture-ctrl-label">雪線模式</span>
+              <span class="moisture-ctrl-label">圖層</span>
+              <div class="sub-item-pills">
+                <button
+                  v-for="ov in SNOW_WINDY_OVERLAYS"
+                  :key="ov.id"
+                  type="button"
+                  :class="['sub-pill', { active: snowWindyOverlay === ov.id }]"
+                  @click="snowWindyOverlay = ov.id"
+                >
+                  {{ ov.label }}
+                </button>
+              </div>
+            </div>
+
+            <div class="moisture-ctrl-group">
+              <span class="moisture-ctrl-label">模式</span>
+              <div class="sub-item-pills">
+                <button
+                  v-for="pr in MOISTURE_PRODUCTS"
+                  :key="`sw-${pr.id}`"
+                  type="button"
+                  :class="['sub-pill', { active: snowWindyProduct === pr.id }]"
+                  @click="snowWindyProduct = pr.id"
+                >
+                  {{ pr.label }}
+                </button>
+              </div>
+            </div>
+
+            <div class="moisture-ctrl-group moisture-ctrl-right">
+              <a
+                :href="windySnowFullLink"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ext-link-btn"
+              >
+                開 Windy ↗
+              </a>
+            </div>
+          </div>
+
+          <div class="windy-moisture-wrap">
+            <iframe
+              :key="windySnowUrl"
+              :src="windySnowUrl"
+              class="windy-moisture-frame"
+              title="Windy 全台灣 0°C 雪線與降雪互動地圖"
+              loading="lazy"
+              allowfullscreen
+            ></iframe>
+          </div>
+
+          <p class="moisture-tip">
+            判讀提示：<strong>0°C 線（雪線高度）</strong>即大氣降至 0°C 的海拔高度；拖動下方時間軸可查看冷空氣壓境時全台灣 0°C 線何時降至 3,000m 以下，亦可切換「未來降雪量」或「700hPa 氣溫」交叉確認。
+          </p>
+
+          <!-- 地圖下方：可能下雪／結冰山區監測（預設僅顯示未來 72h 有雪訊或結冰風險的山區） -->
+          <div class="snowline-peaks-section">
+            <div class="snowline-head-bar">
+              <div>
+                <strong class="snowline-sec-title">可能降雪／結冰山區監測（未來 72h）</strong>
+                <span class="snowline-sec-sub">
+                  監測全台 7 座指標百岳；預設僅列出有降雪、雨夾雪或結冰訊號的山區
+                </span>
+              </div>
+              <div class="snowline-head-actions">
+                <div class="sub-item-pills">
+                  <button
+                    type="button"
+                    :class="['sub-pill', { active: snowPeakFilter === 'active' }]"
+                    @click="snowPeakFilter = 'active'"
+                  >
+                    有雪／結冰（{{ snowAlertPeaks.length }}）
+                  </button>
+                  <button
+                    type="button"
+                    :class="['sub-pill', { active: snowPeakFilter === 'all' }]"
+                    @click="snowPeakFilter = 'all'"
+                  >
+                    全部 {{ snowlineData?.peaks?.length || 7 }} 區
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-outline btn-sm"
+                  :disabled="snowlineLoading"
+                  @click="loadSnowlineOverview(true)"
+                >
+                  {{ snowlineLoading ? "更新中..." : "重新整理" }}
+                </button>
+              </div>
+            </div>
+
+            <div class="snowline-model-row">
+              <span class="moisture-ctrl-label">山區預報模式</span>
               <div class="sub-item-pills">
                 <button
                   v-for="m in OPEN_METEO_MODEL_OPTIONS"
@@ -3392,290 +3501,233 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </div>
-            <button
-              type="button"
-              class="btn btn-outline btn-sm"
-              :disabled="snowlineLoading"
-              @click="loadSnowlineOverview(true)"
-            >
-              {{ snowlineLoading ? "更新中..." : "重新整理" }}
-            </button>
-          </div>
 
-          <div v-if="snowlineLoading && !snowlineData" class="viewer-state">
-            正在抓取全台 7 座指標高山 0°C 雪線與降雪趨勢...
-          </div>
-          <div v-else-if="snowlineError && !snowlineData" class="viewer-state viewer-state-warn">
-            {{ snowlineError }}
-          </div>
-          <template v-else-if="snowlineData">
-            <!-- 全台 0°C 雪線總覽指標 -->
-            <div class="snowline-summary-grid">
-              <div class="snowline-stat-card">
-                <span class="snowline-stat-label">目前全台最低 0°C 線</span>
-                <strong
-                  :class="[
-                    'snowline-stat-val',
-                    (snowlineData.summary?.lowest_now_m ?? 9999) <= 3500 ? 'val-ice' : ''
-                  ]"
-                >
-                  {{
-                    snowlineData.summary?.lowest_now_m != null
-                      ? `${snowlineData.summary.lowest_now_m.toLocaleString()} m`
-                      : "—"
-                  }}
-                </strong>
-                <span class="snowline-stat-sub">
-                  {{ snowlineData.summary?.lowest_now_peak || "指標高山" }}
-                </span>
-              </div>
-              <div class="snowline-stat-card">
-                <span class="snowline-stat-label">未來 72h 最低 0°C 線</span>
-                <strong
-                  :class="[
-                    'snowline-stat-val',
-                    (snowlineData.summary?.lowest_72h_m ?? 9999) <= 3500 ? 'val-ice' : ''
-                  ]"
-                >
-                  {{
-                    snowlineData.summary?.lowest_72h_m != null
-                      ? `${snowlineData.summary.lowest_72h_m.toLocaleString()} m`
-                      : "—"
-                  }}
-                </strong>
-                <span class="snowline-stat-sub">
-                  <template v-if="snowlineData.summary?.lowest_72h_peak">
-                    {{ snowlineData.summary.lowest_72h_peak }}
-                    <template v-if="snowlineData.summary?.lowest_72h_time">
-                      · {{ formatSnowTimeShort(snowlineData.summary.lowest_72h_time) }}
-                    </template>
-                  </template>
-                  <template v-else>—</template>
-                </span>
-              </div>
-              <div class="snowline-stat-card">
-                <span class="snowline-stat-label">72h 降雪／雨夾雪山區</span>
-                <strong
-                  :class="[
-                    'snowline-stat-val',
-                    (snowlineData.summary?.snow_peak_count ?? 0) > 0 ? 'val-ice' : ''
-                  ]"
-                >
-                  {{ snowlineData.summary?.snow_peak_count ?? 0 }} / {{ snowlineData.peaks?.length || 7 }} 區
-                </strong>
-                <span class="snowline-stat-sub">
-                  模式：{{ snowlineData.model_label || "綜合預設" }}
-                </span>
-              </div>
+            <div v-if="snowlineLoading && !snowlineData" class="viewer-state">
+              正在抓取全台指標高山 0°C 雪線與降雪訊號...
             </div>
-
-            <!-- 7 大指標山區 0°C 雪線卡片（點擊切換下方 72h 趨勢圖，或一鍵查定點） -->
-            <div class="snowline-peaks-grid">
-              <div
-                v-for="pk in snowlineData.peaks"
-                :key="pk.id"
-                :class="[
-                  'snow-peak-card',
-                  { active: selectedSnowPeakId === pk.id, 'is-snow': pk.snow_risk === 'snow' }
-                ]"
-                @click="selectedSnowPeakId = pk.id"
-              >
-                <div class="snow-peak-top">
-                  <div>
-                    <strong class="snow-peak-name">{{ pk.name }}</strong>
-                    <span class="snow-peak-ele">{{ pk.ele_m.toLocaleString() }}m</span>
-                  </div>
-                  <span :class="['snow-risk-badge', getSnowRiskMeta(pk.snow_risk).cls]">
-                    <template v-if="pk.snow_risk === 'snow' && pk.est_snow_cm_72h > 0">
-                      ❄️ 約 {{ pk.est_snow_cm_72h }}cm
-                    </template>
-                    <template v-else>{{ getSnowRiskMeta(pk.snow_risk).label }}</template>
+            <div v-else-if="snowlineError && !snowlineData" class="viewer-state viewer-state-warn">
+              {{ snowlineError }}
+            </div>
+            <template v-else-if="snowlineData">
+              <!-- 全台 0°C 雪線總覽指標 -->
+              <div class="snowline-summary-grid">
+                <div class="snowline-stat-card">
+                  <span class="snowline-stat-label">目前全台最低 0°C 線</span>
+                  <strong
+                    :class="[
+                      'snowline-stat-val',
+                      (snowlineData.summary?.lowest_now_m ?? 9999) <= 3500 ? 'val-ice' : ''
+                    ]"
+                  >
+                    {{
+                      snowlineData.summary?.lowest_now_m != null
+                        ? `${snowlineData.summary.lowest_now_m.toLocaleString()} m`
+                        : "—"
+                    }}
+                  </strong>
+                  <span class="snowline-stat-sub">
+                    {{ snowlineData.summary?.lowest_now_peak || "指標高山" }}
                   </span>
                 </div>
-                <div class="snow-peak-region">{{ pk.region }}</div>
-
-                <div class="snow-peak-metrics">
-                  <div class="snow-metric-cell">
-                    <span>目前 0°C 線</span>
-                    <strong>
-                      {{ pk.current_freezing_m != null ? `${pk.current_freezing_m.toLocaleString()}m` : "—" }}
-                    </strong>
-                  </div>
-                  <div class="snow-metric-cell">
-                    <span>72h 最低雪線</span>
-                    <strong
-                      :class="
-                        pk.min_freezing_72h_m != null && pk.min_freezing_72h_m <= pk.ele_m + 150
-                          ? 'val-ice'
-                          : ''
-                      "
-                    >
-                      {{ pk.min_freezing_72h_m != null ? `${pk.min_freezing_72h_m.toLocaleString()}m` : "—" }}
-                    </strong>
-                  </div>
-                  <div class="snow-metric-cell">
-                    <span>72h 峰頂低溫</span>
-                    <strong
-                      :class="
-                        pk.min_peak_temp_72h != null && pk.min_peak_temp_72h <= 1 ? 'val-ice' : ''
-                      "
-                    >
-                      {{ pk.min_peak_temp_72h != null ? `${pk.min_peak_temp_72h}°C` : "—" }}
-                    </strong>
-                  </div>
-                </div>
-
-                <div class="snow-peak-foot">
-                  <span class="snow-peak-time">
-                    <template v-if="pk.min_freezing_72h_time">
-                      最低點：{{ formatSnowTimeShort(pk.min_freezing_72h_time) }}
+                <div class="snowline-stat-card">
+                  <span class="snowline-stat-label">未來 72h 最低 0°C 線</span>
+                  <strong
+                    :class="[
+                      'snowline-stat-val',
+                      (snowlineData.summary?.lowest_72h_m ?? 9999) <= 3500 ? 'val-ice' : ''
+                    ]"
+                  >
+                    {{
+                      snowlineData.summary?.lowest_72h_m != null
+                        ? `${snowlineData.summary.lowest_72h_m.toLocaleString()} m`
+                        : "—"
+                    }}
+                  </strong>
+                  <span class="snowline-stat-sub">
+                    <template v-if="snowlineData.summary?.lowest_72h_peak">
+                      {{ snowlineData.summary.lowest_72h_peak }}
+                      <template v-if="snowlineData.summary?.lowest_72h_time">
+                        · {{ formatSnowTimeShort(snowlineData.summary.lowest_72h_time) }}
+                      </template>
                     </template>
                     <template v-else>—</template>
                   </span>
-                  <button
-                    type="button"
-                    class="snow-jump-btn"
-                    @click.stop="jumpToSnowPeakForecast(pk)"
-                  >
-                    定點詳情 →
-                  </button>
                 </div>
-              </div>
-            </div>
-
-            <!-- 選定高山 72h 0°C 凍結線趨勢圖 -->
-            <div v-if="selectedSnowPeak?.timeline_72h?.length" class="snow-trend-card">
-              <div class="snow-trend-head">
-                <div>
-                  <strong>
-                    {{ selectedSnowPeak.name }}（{{ selectedSnowPeak.ele_m.toLocaleString() }}m）未來 72 小時 0°C 雪線走勢
+                <div class="snowline-stat-card">
+                  <span class="snowline-stat-label">72h 降雪／雨夾雪山區</span>
+                  <strong
+                    :class="[
+                      'snowline-stat-val',
+                      (snowlineData.summary?.snow_peak_count ?? 0) > 0 ? 'val-ice' : ''
+                    ]"
+                  >
+                    {{ snowlineData.summary?.snow_peak_count ?? 0 }} / {{ snowlineData.peaks?.length || 7 }} 區
                   </strong>
-                  <span class="snow-trend-sub">
-                    藍線為該山峰海拔；柱狀低於或貼近藍線代表峰頂已達 0°C 結冰／降雪條件
+                  <span class="snowline-stat-sub">
+                    模式：{{ snowlineData.model_label || "綜合預設" }}
                   </span>
                 </div>
+              </div>
+
+              <!-- 篩選後無雪訊提示 -->
+              <div v-if="!visibleSnowPeaks.length" class="snowline-empty-box">
+                <span>目前未來 72 小時全台 7 座指標高山暫無降雪或結冰訊號。</span>
                 <button
                   type="button"
-                  class="btn btn-outline btn-sm"
-                  @click="jumpToSnowPeakForecast(selectedSnowPeak)"
+                  class="snow-jump-btn"
+                  @click="snowPeakFilter = 'all'"
                 >
-                  前往 {{ selectedSnowPeak.name }} 7 天預報 →
+                  檢視全部 7 區 0°C 線高度
                 </button>
               </div>
 
-              <div class="snow-chart-shell">
-                <div class="snow-chart-yaxis">
-                  <span>5,000m</span>
-                  <span>3,800m</span>
-                  <span>2,600m</span>
-                  <span>1,500m</span>
-                </div>
-                <div class="snow-chart-stage">
-                  <!-- 山峰海拔參考線（與 134px 柱狀軌道完全對齊） -->
-                  <div class="snow-ref-overlay">
-                    <div
-                      class="snow-peak-ref-line"
-                      :style="{ bottom: `${getSnowlineHeightPct(selectedSnowPeak.ele_m)}%` }"
-                    >
-                      <span>峰頂 {{ selectedSnowPeak.ele_m.toLocaleString() }}m</span>
-                    </div>
-                  </div>
-                  <div class="snow-bars-row">
-                    <div
-                      v-for="(pt, idx) in selectedSnowPeak.timeline_72h"
-                      :key="pt.time || idx"
-                      class="snow-bar-col"
-                      :title="`${formatSnowTimeShort(pt.time)}｜0°C 線 ${pt.freezing_m ?? '—'}m｜峰頂約 ${pt.peak_temp ?? '—'}°C｜降水 ${pt.precip_mm ?? 0}mm${pt.snow_cm > 0 ? `｜降雪約 ${pt.snow_cm}cm` : ''}`"
-                    >
-                      <span v-if="pt.snow_cm > 0" class="snow-bar-flake">❄️</span>
-                      <div class="snow-bar-track">
-                        <div
-                          :class="[
-                            'snow-bar-fill',
-                            pt.snow_cm > 0
-                              ? 'is-snowing'
-                              : pt.freezing_m != null && pt.freezing_m <= selectedSnowPeak.ele_m + 150
-                                ? 'is-freezing'
-                                : ''
-                          ]"
-                          :style="{ height: `${getSnowlineHeightPct(pt.freezing_m)}%` }"
-                        ></div>
-                      </div>
-                      <span class="snow-bar-fz">
-                        {{ pt.freezing_m != null ? `${(pt.freezing_m / 1000).toFixed(1)}k` : "—" }}
-                      </span>
-                      <span class="snow-bar-time">
-                        {{ idx % 2 === 0 ? String(pt.time || "").slice(11, 13) : "" }}
-                      </span>
-                      <span v-if="idx === 0 || String(pt.time || '').slice(11, 13) === '00'" class="snow-bar-day">
-                        {{ String(pt.time || "").slice(5, 10).replace("-", "/") }}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </template>
-
-          <!-- Windy 全台降雪與 700hPa 氣溫互動地圖 -->
-          <div class="snow-windy-section">
-            <div class="moisture-toolbar">
-              <div class="moisture-ctrl-group">
-                <span class="moisture-ctrl-label">降雪圖層</span>
-                <div class="sub-item-pills">
-                  <button
-                    v-for="ov in SNOW_WINDY_OVERLAYS"
-                    :key="ov.id"
-                    type="button"
-                    :class="['sub-pill', { active: snowWindyOverlay === ov.id }]"
-                    @click="snowWindyOverlay = ov.id"
-                  >
-                    {{ ov.label }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="moisture-ctrl-group">
-                <span class="moisture-ctrl-label">模式</span>
-                <div class="sub-item-pills">
-                  <button
-                    v-for="pr in MOISTURE_PRODUCTS"
-                    :key="`sw-${pr.id}`"
-                    type="button"
-                    :class="['sub-pill', { active: snowWindyProduct === pr.id }]"
-                    @click="snowWindyProduct = pr.id"
-                  >
-                    {{ pr.label }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="moisture-ctrl-group moisture-ctrl-right">
-                <a
-                  :href="windySnowFullLink"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="ext-link-btn"
+              <!-- 指標山區 0°C 雪線卡片（點擊切換下方 72h 趨勢圖，或一鍵查定點） -->
+              <div v-else class="snowline-peaks-grid">
+                <div
+                  v-for="pk in visibleSnowPeaks"
+                  :key="pk.id"
+                  :class="[
+                    'snow-peak-card',
+                    { active: selectedSnowPeak?.id === pk.id, 'is-snow': pk.snow_risk === 'snow' }
+                  ]"
+                  @click="selectedSnowPeakId = pk.id"
                 >
-                  開 Windy ↗
-                </a>
+                  <div class="snow-peak-top">
+                    <div>
+                      <strong class="snow-peak-name">{{ pk.name }}</strong>
+                      <span class="snow-peak-ele">{{ pk.ele_m.toLocaleString() }}m</span>
+                    </div>
+                    <span :class="['snow-risk-badge', getSnowRiskMeta(pk.snow_risk).cls]">
+                      <template v-if="pk.snow_risk === 'snow' && pk.est_snow_cm_72h > 0">
+                        ❄️ 約 {{ pk.est_snow_cm_72h }}cm
+                      </template>
+                      <template v-else>{{ getSnowRiskMeta(pk.snow_risk).label }}</template>
+                    </span>
+                  </div>
+                  <div class="snow-peak-region">{{ pk.region }}</div>
+
+                  <div class="snow-peak-metrics">
+                    <div class="snow-metric-cell">
+                      <span>目前 0°C 線</span>
+                      <strong>
+                        {{ pk.current_freezing_m != null ? `${pk.current_freezing_m.toLocaleString()}m` : "—" }}
+                      </strong>
+                    </div>
+                    <div class="snow-metric-cell">
+                      <span>72h 最低雪線</span>
+                      <strong
+                        :class="
+                          pk.min_freezing_72h_m != null && pk.min_freezing_72h_m <= pk.ele_m + 150
+                            ? 'val-ice'
+                            : ''
+                        "
+                      >
+                        {{ pk.min_freezing_72h_m != null ? `${pk.min_freezing_72h_m.toLocaleString()}m` : "—" }}
+                      </strong>
+                    </div>
+                    <div class="snow-metric-cell">
+                      <span>72h 峰頂低溫</span>
+                      <strong
+                        :class="
+                          pk.min_peak_temp_72h != null && pk.min_peak_temp_72h <= 1 ? 'val-ice' : ''
+                        "
+                      >
+                        {{ pk.min_peak_temp_72h != null ? `${pk.min_peak_temp_72h}°C` : "—" }}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div class="snow-peak-foot">
+                    <span class="snow-peak-time">
+                      <template v-if="pk.min_freezing_72h_time">
+                        最低點：{{ formatSnowTimeShort(pk.min_freezing_72h_time) }}
+                      </template>
+                      <template v-else>—</template>
+                    </span>
+                    <button
+                      type="button"
+                      class="snow-jump-btn"
+                      @click.stop="jumpToSnowPeakForecast(pk)"
+                    >
+                      定點詳情 →
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
 
-            <div class="windy-moisture-wrap">
-              <iframe
-                :key="windySnowUrl"
-                :src="windySnowUrl"
-                class="windy-moisture-frame"
-                title="Windy 全台降雪與 0°C 高空氣溫互動地圖"
-                loading="lazy"
-                allowfullscreen
-              ></iframe>
-            </div>
+              <!-- 選定高山 72h 0°C 凍結線趨勢圖 -->
+              <div v-if="visibleSnowPeaks.length && selectedSnowPeak?.timeline_72h?.length" class="snow-trend-card">
+                <div class="snow-trend-head">
+                  <div>
+                    <strong>
+                      {{ selectedSnowPeak.name }}（{{ selectedSnowPeak.ele_m.toLocaleString() }}m）未來 72 小時 0°C 雪線走勢
+                    </strong>
+                    <span class="snow-trend-sub">
+                      藍線為該山峰海拔；柱狀低於或貼近藍線代表峰頂已達 0°C 結冰／降雪條件
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    @click="jumpToSnowPeakForecast(selectedSnowPeak)"
+                  >
+                    前往 {{ selectedSnowPeak.name }} 7 天預報 →
+                  </button>
+                </div>
 
-            <p class="moisture-tip">
-              雪線判讀提示：<strong>0°C 線（凍結層高度）</strong>通常落在 <strong>700 hPa（約 3,000m）</strong>上下；當 0°C 線降至山峰海拔附近且有水氣配合時即具降雪或結冰風險。因氣象網格平均海拔常低於實際百岳峰頂，本頁已依各山峰實測海拔與高空溫度層雙重推算。
-            </p>
+                <div class="snow-chart-shell">
+                  <div class="snow-chart-yaxis">
+                    <span>5,000m</span>
+                    <span>3,800m</span>
+                    <span>2,600m</span>
+                    <span>1,500m</span>
+                  </div>
+                  <div class="snow-chart-stage">
+                    <!-- 山峰海拔參考線（與 134px 柱狀軌道完全對齊） -->
+                    <div class="snow-ref-overlay">
+                      <div
+                        class="snow-peak-ref-line"
+                        :style="{ bottom: `${getSnowlineHeightPct(selectedSnowPeak.ele_m)}%` }"
+                      >
+                        <span>峰頂 {{ selectedSnowPeak.ele_m.toLocaleString() }}m</span>
+                      </div>
+                    </div>
+                    <div class="snow-bars-row">
+                      <div
+                        v-for="(pt, idx) in selectedSnowPeak.timeline_72h"
+                        :key="pt.time || idx"
+                        class="snow-bar-col"
+                        :title="`${formatSnowTimeShort(pt.time)}｜0°C 線 ${pt.freezing_m ?? '—'}m｜峰頂約 ${pt.peak_temp ?? '—'}°C｜降水 ${pt.precip_mm ?? 0}mm${pt.snow_cm > 0 ? `｜降雪約 ${pt.snow_cm}cm` : ''}`"
+                      >
+                        <span v-if="pt.snow_cm > 0" class="snow-bar-flake">❄️</span>
+                        <div class="snow-bar-track">
+                          <div
+                            :class="[
+                              'snow-bar-fill',
+                              pt.snow_cm > 0
+                                ? 'is-snowing'
+                                : pt.freezing_m != null && pt.freezing_m <= selectedSnowPeak.ele_m + 150
+                                  ? 'is-freezing'
+                                  : ''
+                            ]"
+                            :style="{ height: `${getSnowlineHeightPct(pt.freezing_m)}%` }"
+                          ></div>
+                        </div>
+                        <span class="snow-bar-fz">
+                          {{ pt.freezing_m != null ? `${(pt.freezing_m / 1000).toFixed(1)}k` : "—" }}
+                        </span>
+                        <span class="snow-bar-time">
+                          {{ idx % 2 === 0 ? String(pt.time || "").slice(11, 13) : "" }}
+                        </span>
+                        <span v-if="idx === 0 || String(pt.time || '').slice(11, 13) === '00'" class="snow-bar-day">
+                          {{ String(pt.time || "").slice(5, 10).replace("-", "/") }}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
           </div>
         </template>
 
@@ -4487,8 +4539,9 @@ onBeforeUnmount(() => {
                           ]"
                         >
                           <template v-if="sl.adjTemp !== null">
-                            {{ sl.adjTemp }}°
-                            <small v-if="elevationTempAdjust.applied" class="raw-t">({{ sl.temp }}°)</small>
+                            <span class="fcr-temp-main">
+                              {{ sl.adjTemp }}°<small v-if="elevationTempAdjust.applied" class="raw-t">({{ sl.temp }}°)</small>
+                            </span>
                             <small
                               v-if="
                                 effectiveElevationM !== null &&
@@ -7440,7 +7493,7 @@ onBeforeUnmount(() => {
 
 .fc-row {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1.15fr) 62px 104px 66px;
+  grid-template-columns: 48px minmax(0, 1.1fr) 70px 110px 66px;
   align-items: center;
   gap: 6px;
   padding: 7px 11px;
@@ -7482,6 +7535,15 @@ onBeforeUnmount(() => {
 .fcr-temp {
   font-weight: 800;
   color: #0f172a;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  line-height: 1.2;
+  min-width: 0;
+}
+
+.fcr-temp-main {
   white-space: nowrap;
 }
 
@@ -7489,19 +7551,22 @@ onBeforeUnmount(() => {
   font-size: 0.69rem;
   font-weight: 500;
   color: #94a3b8;
+  margin-left: 2px;
 }
 
 .fcr-pop-wrap {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .fcr-pop-top {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 3px 4px;
 }
 
 .fcr-pop {
@@ -7807,7 +7872,7 @@ onBeforeUnmount(() => {
     grid-template-columns: minmax(0, 1fr);
   }
   .fc-row {
-    grid-template-columns: 44px minmax(0, 1fr) 54px 88px;
+    grid-template-columns: 42px minmax(0, 1fr) 62px 92px;
     gap: 5px;
     padding: 7px 9px;
   }
@@ -9629,13 +9694,13 @@ onBeforeUnmount(() => {
 
 .upper-t-chip {
   display: inline-block;
-  font-size: 0.68rem;
+  font-size: 0.65rem;
   font-weight: 700;
   color: #0369a1;
   background: #e0f2fe;
-  padding: 0 4px;
+  padding: 1px 5px;
   border-radius: 4px;
-  margin-left: 3px;
+  line-height: 1.25;
   white-space: nowrap;
 }
 
@@ -9669,14 +9734,63 @@ onBeforeUnmount(() => {
   margin-left: 4px;
 }
 
-/* 全台雪線／0°C 線面板 */
+/* 全台雪線／0°C 線面板（地圖下方之可能降雪／結冰山區區塊） */
+.snowline-peaks-section {
+  border-top: 1px solid #e2e8f0;
+  margin-top: 14px;
+  padding-top: 16px;
+}
+
 .snowline-head-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
+}
+
+.snowline-sec-title {
+  display: block;
+  font-size: 0.96rem;
+  color: #0f172a;
+}
+
+.snowline-sec-sub {
+  display: block;
+  font-size: 0.76rem;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.snowline-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.snowline-model-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.snowline-empty-box {
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.84rem;
+  color: #475569;
+  margin-bottom: 12px;
 }
 
 .snowline-summary-grid {
@@ -10014,11 +10128,6 @@ onBeforeUnmount(() => {
   color: #0369a1;
   white-space: nowrap;
   margin-top: 1px;
-}
-
-.snow-windy-section {
-  border-top: 1px solid #e2e8f0;
-  padding-top: 14px;
 }
 
 @media (max-width: 640px) {

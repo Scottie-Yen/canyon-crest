@@ -104,6 +104,48 @@ const snowlineError = ref("");
 const snowlineCache = ref({});
 const selectedSnowPeakId = ref("hehuan");
 const snowPeakFilter = ref("active"); // "active"（僅可能下雪／結冰山區）| "all"（全部 7 座指標山區）
+const snowWindyOverlay = ref("deg0"); // "deg0" | "temp" | "snowAccu" | "snowcover" | "ptype"
+const snowWindyProduct = ref("ecmwf"); // "ecmwf" | "gfs" | "icon"
+
+const SNOW_WINDY_OVERLAYS = [
+  { id: "deg0", label: "0°C 線（雪線高度）" },
+  { id: "temp", label: "700hPa 氣溫（約3,000m）" },
+  { id: "snowAccu", label: "未來降雪量" },
+  { id: "snowcover", label: "積雪深度" },
+  { id: "ptype", label: "雨雪型態" }
+];
+
+const windySnowUrl = computed(() => {
+  const level = snowWindyOverlay.value === "temp" ? "700h" : "surface";
+  const params = new URLSearchParams({
+    lat: "23.700",
+    lon: "121.000",
+    detailLat: "23.700",
+    detailLon: "121.000",
+    width: "900",
+    height: "540",
+    zoom: "7",
+    level,
+    overlay: snowWindyOverlay.value,
+    product: snowWindyProduct.value,
+    menu: "",
+    message: "true",
+    marker: "",
+    calendar: "now",
+    pressure: "true",
+    type: "map",
+    location: "coordinates",
+    detail: "",
+    metricWind: "m/s",
+    metricTemp: "°C",
+    radarRange: "-1"
+  });
+  return `https://embed.windy.com/embed2.html?${params.toString()}`;
+});
+
+const windySnowFullLink = computed(
+  () => `https://www.windy.com/?${snowWindyOverlay.value},23.70,121.00,7`
+);
 
 const cwaTempMapItem = computed(() => snowlineData.value?.cwa_temp_map || null);
 
@@ -3353,51 +3395,112 @@ onBeforeUnmount(() => {
           </p>
         </template>
 
-        <!-- 雪線／0°C 線（上方：中央氣象署全台灣即時溫度分布圖；下方：可能下雪／結冰山區監測） -->
+        <!-- 雪線／0°C 線（上：Windy 0°C 雪線圖；中：中央氣象署即時溫度分布圖；下：可能降雪／結冰山區監測） -->
         <template v-else-if="!isSnapshotMode && activeCategory === 'snowline'">
-          <!-- 上方主角：中央氣象署・全台灣即時溫度分布圖（O-A0038-001） -->
-          <div class="viewer-toolbar">
-            <div class="viewer-single-head">
-              <strong class="viewer-single-title">
-                {{ cwaTempMapItem?.title || "中央氣象署・全台灣即時溫度分布圖" }}
-              </strong>
-              <span v-if="cwaTempMapItem?.issued_at" class="viewer-time">
-                發布：{{ formatObsTime(cwaTempMapItem.issued_at) }}
-              </span>
+          <!-- 上方：Windy 全台灣 0°C 線（雪線）互動地圖 -->
+          <div class="moisture-toolbar">
+            <div class="moisture-ctrl-group">
+              <span class="moisture-ctrl-label">圖層</span>
+              <div class="sub-item-pills">
+                <button
+                  v-for="ov in SNOW_WINDY_OVERLAYS"
+                  :key="ov.id"
+                  type="button"
+                  :class="['sub-pill', { active: snowWindyOverlay === ov.id }]"
+                  @click="snowWindyOverlay = ov.id"
+                >
+                  {{ ov.label }}
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              class="btn btn-outline btn-sm"
-              :disabled="snowlineLoading"
-              @click="loadSnowlineOverview(true)"
-            >
-              {{ snowlineLoading ? "更新中..." : "重新整理" }}
-            </button>
+
+            <div class="moisture-ctrl-group">
+              <span class="moisture-ctrl-label">模式</span>
+              <div class="sub-item-pills">
+                <button
+                  v-for="pr in MOISTURE_PRODUCTS"
+                  :key="`sw-${pr.id}`"
+                  type="button"
+                  :class="['sub-pill', { active: snowWindyProduct === pr.id }]"
+                  @click="snowWindyProduct = pr.id"
+                >
+                  {{ pr.label }}
+                </button>
+              </div>
+            </div>
+
+            <div class="moisture-ctrl-group moisture-ctrl-right">
+              <a
+                :href="windySnowFullLink"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ext-link-btn"
+              >
+                開 Windy ↗
+              </a>
+            </div>
           </div>
 
-          <div v-if="snowlineLoading && !cwaTempMapItem" class="viewer-state">
-            正在向中央氣象署讀取最新全台溫度分布圖...
-          </div>
-          <div v-else-if="cwaTempMapItem && getItemImageSrc(cwaTempMapItem) && imgErrorMap[cwaTempMapItem.key] !== 'failed'" class="viewer-stage">
-            <div class="viewer-img-wrap" @click="openLightbox(cwaTempMapItem)">
-              <img
-                :key="getItemImageSrc(cwaTempMapItem)"
-                :src="getItemImageSrc(cwaTempMapItem)"
-                :alt="cwaTempMapItem.title"
-                class="viewer-img"
-                loading="lazy"
-                @error="handleMapImageError(cwaTempMapItem)"
-              />
-              <span class="zoom-hint">點擊圖片放大檢視</span>
-            </div>
-          </div>
-          <div v-else class="viewer-state viewer-state-warn">
-            {{ cwaTempMapItem?.error || snowlineError || "目前暫無中央氣象署即時溫度分布圖。" }}
+          <div class="windy-moisture-wrap">
+            <iframe
+              :key="windySnowUrl"
+              :src="windySnowUrl"
+              class="windy-moisture-frame"
+              title="Windy 全台灣 0°C 雪線與降雪互動地圖"
+              loading="lazy"
+              allowfullscreen
+            ></iframe>
           </div>
 
           <p class="moisture-tip">
-            判讀提示：本圖取自<strong>中央氣象署即時溫度分布圖（O-A0038-001，每小時更新）</strong>，貼合台灣高山地形呈現全島氣溫；中央山脈與雪山山脈呈現深藍／藍紫色即代表接近或低於 0°C 的低溫結冰帶。
+            判讀提示：<strong>0°C 線（結冰高度）</strong>色條最左端白色代表平地 0m 達 0°C；看台灣 3,000m 百岳 0°C 線建議同步點切「<strong>700hPa 氣溫（約3,000m）</strong>」（藍紫色＝3,000m 已 ≤ 0°C）或「<strong>未來降雪量</strong>」。
           </p>
+
+          <!-- 中間：中央氣象署・全台灣即時溫度分布圖（O-A0038-001） -->
+          <div class="snowline-cwa-section">
+            <div class="viewer-toolbar">
+              <div class="viewer-single-head">
+                <strong class="viewer-single-title">
+                  {{ cwaTempMapItem?.title || "中央氣象署・全台灣即時溫度分布圖" }}
+                </strong>
+                <span v-if="cwaTempMapItem?.issued_at" class="viewer-time">
+                  發布：{{ formatObsTime(cwaTempMapItem.issued_at) }}
+                </span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                :disabled="snowlineLoading"
+                @click="loadSnowlineOverview(true)"
+              >
+                {{ snowlineLoading ? "更新中..." : "重新整理" }}
+              </button>
+            </div>
+
+            <div v-if="snowlineLoading && !cwaTempMapItem" class="viewer-state">
+              正在向中央氣象署讀取最新全台溫度分布圖...
+            </div>
+            <div v-else-if="cwaTempMapItem && getItemImageSrc(cwaTempMapItem) && imgErrorMap[cwaTempMapItem.key] !== 'failed'" class="viewer-stage">
+              <div class="viewer-img-wrap" @click="openLightbox(cwaTempMapItem)">
+                <img
+                  :key="getItemImageSrc(cwaTempMapItem)"
+                  :src="getItemImageSrc(cwaTempMapItem)"
+                  :alt="cwaTempMapItem.title"
+                  class="viewer-img"
+                  loading="lazy"
+                  @error="handleMapImageError(cwaTempMapItem)"
+                />
+                <span class="zoom-hint">點擊圖片放大檢視</span>
+              </div>
+            </div>
+            <div v-else class="viewer-state viewer-state-warn">
+              {{ cwaTempMapItem?.error || snowlineError || "目前暫無中央氣象署即時溫度分布圖。" }}
+            </div>
+
+            <p class="moisture-tip">
+              判讀提示：本圖取自<strong>中央氣象署即時溫度分布圖（O-A0038-001，每小時更新）</strong>，貼合台灣高山地形呈現全島實測氣溫；中央山脈與雪山山脈呈現深藍／藍紫色即代表接近或低於 0°C 的低溫結冰帶。
+            </p>
+          </div>
 
           <!-- 地圖下方：可能下雪／結冰山區監測（預設僅顯示未來 72h 有雪訊或結冰風險的山區） -->
           <div class="snowline-peaks-section">
@@ -9684,10 +9787,11 @@ onBeforeUnmount(() => {
   margin-left: 4px;
 }
 
-/* 全台雪線／0°C 線面板（地圖下方之可能降雪／結冰山區區塊） */
+/* 全台雪線／0°C 線面板（中央氣象署溫度圖與可能降雪／結冰山區區塊） */
+.snowline-cwa-section,
 .snowline-peaks-section {
   border-top: 1px solid #e2e8f0;
-  margin-top: 14px;
+  margin-top: 16px;
   padding-top: 16px;
 }
 

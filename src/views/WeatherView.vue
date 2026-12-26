@@ -104,19 +104,24 @@ const snowlineError = ref("");
 const snowlineCache = ref({});
 const selectedSnowPeakId = ref("hehuan");
 const snowPeakFilter = ref("active"); // "active"（僅可能下雪／結冰山區）| "all"（全部 7 座指標山區）
-const snowWindyOverlay = ref("deg0"); // "deg0" | "temp" | "snowAccu" | "snowcover" | "ptype"
+const snowWindyOverlay = ref("deg0"); // "deg0" | "temp700" | "temp850" | "snowAccu" | "snowcover" | "ptype"
 const snowWindyProduct = ref("ecmwf"); // "ecmwf" | "gfs" | "icon"
 
 const SNOW_WINDY_OVERLAYS = [
-  { id: "deg0", label: "0°C 線（雪線高度）" },
-  { id: "temp", label: "700hPa 氣溫（約3,000m）" },
-  { id: "snowAccu", label: "未來降雪量" },
-  { id: "snowcover", label: "積雪深度" },
-  { id: "ptype", label: "雨雪型態" }
+  { id: "deg0", label: "0°C 線（雪線高度）", overlay: "deg0", level: "surface" },
+  { id: "temp700", label: "700hPa 氣溫（約3,000m）", overlay: "temp", level: "700h" },
+  { id: "temp850", label: "850hPa 氣溫（約1,500m）", overlay: "temp", level: "850h" },
+  { id: "snowAccu", label: "未來降雪量", overlay: "snowAccu", level: "surface" },
+  { id: "snowcover", label: "積雪深度", overlay: "snowcover", level: "surface" },
+  { id: "ptype", label: "雨雪型態", overlay: "ptype", level: "surface" }
 ];
 
+const activeSnowOverlaySpec = computed(
+  () => SNOW_WINDY_OVERLAYS.find((o) => o.id === snowWindyOverlay.value) || SNOW_WINDY_OVERLAYS[0]
+);
+
 const windySnowUrl = computed(() => {
-  const level = snowWindyOverlay.value === "temp" ? "700h" : "surface";
+  const spec = activeSnowOverlaySpec.value;
   const params = new URLSearchParams({
     lat: "23.700",
     lon: "121.000",
@@ -125,8 +130,8 @@ const windySnowUrl = computed(() => {
     width: "900",
     height: "540",
     zoom: "7",
-    level,
-    overlay: snowWindyOverlay.value,
+    level: spec.level,
+    overlay: spec.overlay,
     product: snowWindyProduct.value,
     menu: "",
     message: "true",
@@ -143,9 +148,11 @@ const windySnowUrl = computed(() => {
   return `https://embed.windy.com/embed2.html?${params.toString()}`;
 });
 
-const windySnowFullLink = computed(
-  () => `https://www.windy.com/?${snowWindyOverlay.value},23.70,121.00,7`
-);
+const windySnowFullLink = computed(() => {
+  const spec = activeSnowOverlaySpec.value;
+  const levelPart = spec.level !== "surface" ? `-${spec.level}` : "";
+  return `https://www.windy.com/?${spec.overlay}${levelPart},23.70,121.00,7`;
+});
 
 const cwaTempMapItem = computed(() => snowlineData.value?.cwa_temp_map || null);
 
@@ -3453,7 +3460,7 @@ onBeforeUnmount(() => {
           </div>
 
           <p class="moisture-tip">
-            判讀提示：<strong>0°C 線（結冰高度）</strong>色條最左端白色代表平地 0m 達 0°C；看台灣 3,000m 百岳 0°C 線建議同步點切「<strong>700hPa 氣溫（約3,000m）</strong>」（藍紫色＝3,000m 已 ≤ 0°C）或「<strong>未來降雪量</strong>」。
+            判讀提示：<strong>0°C 線（結冰高度）</strong>色條最左端白色代表平地 0m 達 0°C；看百岳 3,000m 0°C 線請切「<strong>700hPa 氣溫（約3,000m）</strong>」、看中級山／太平山・陽明山級寒流請切「<strong>850hPa 氣溫（約1,500m）</strong>」（藍紫色＝已 ≤ 0°C）。
           </p>
 
           <!-- 中間：中央氣象署・全台灣即時溫度分布圖（O-A0038-001） -->

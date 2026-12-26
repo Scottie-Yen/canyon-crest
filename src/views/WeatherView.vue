@@ -28,13 +28,14 @@ const serverTimeTw = ref("");
 const alerts = ref([]);
 const alertsExpanded = ref(false);
 
-// ===== 分頁一：全台氣象圖資 =====
+// ===== 分頁三：全台天氣觀測圖資 =====
 const MAP_CATEGORIES = [
   { id: "radar", label: "雷達回波" },
   { id: "rainfall", label: "雨量實測" },
   { id: "qpf", label: "降雨預報" },
   { id: "pressure", label: "氣壓／天氣圖" },
   { id: "moisture", label: "水氣動態" },
+  { id: "snowline", label: "雪線／0°C線" },
   { id: "satellite", label: "衛星雲圖" },
   { id: "wave", label: "波浪預報" },
   { id: "typhoon", label: "颱風動態" }
@@ -94,6 +95,61 @@ const windyMoistureUrl = computed(() => {
 const windyMoistureFullLink = computed(
   () => `https://www.windy.com/?${moistureOverlay.value},23.70,121.00,7`
 );
+
+// 全台雪線／0°C 線與高山降雪監測狀態
+const snowlineModel = ref("best_match");
+const snowlineData = ref(null);
+const snowlineLoading = ref(false);
+const snowlineError = ref("");
+const snowlineCache = ref({});
+const selectedSnowPeakId = ref("hehuan");
+const snowWindyOverlay = ref("snowAccu"); // "snowAccu" | "snowcover" | "ptype" | "temp"
+const snowWindyProduct = ref("ecmwf"); // "ecmwf" | "gfs" | "icon"
+
+const SNOW_WINDY_OVERLAYS = [
+  { id: "snowAccu", label: "未來降雪量" },
+  { id: "snowcover", label: "積雪深度" },
+  { id: "ptype", label: "雨雪型態" },
+  { id: "temp", label: "700hPa 氣溫（約3,000m）" }
+];
+
+const windySnowUrl = computed(() => {
+  const level = snowWindyOverlay.value === "temp" ? "700h" : "surface";
+  const params = new URLSearchParams({
+    lat: "23.700",
+    lon: "121.000",
+    detailLat: "23.700",
+    detailLon: "121.000",
+    width: "900",
+    height: "520",
+    zoom: "8",
+    level,
+    overlay: snowWindyOverlay.value,
+    product: snowWindyProduct.value,
+    menu: "",
+    message: "true",
+    marker: "",
+    calendar: "now",
+    pressure: "true",
+    type: "map",
+    location: "coordinates",
+    detail: "",
+    metricWind: "m/s",
+    metricTemp: "°C",
+    radarRange: "-1"
+  });
+  return `https://embed.windy.com/embed2.html?${params.toString()}`;
+});
+
+const windySnowFullLink = computed(
+  () => `https://www.windy.com/?${snowWindyOverlay.value},23.70,121.00,8`
+);
+
+const selectedSnowPeak = computed(() => {
+  const list = snowlineData.value?.peaks || [];
+  if (!list.length) return null;
+  return list.find((p) => p.id === selectedSnowPeakId.value) || list[0];
+});
 
 // Open-Meteo 數值模式選項（用於定點高空雲霧／風速與預報雨量 mm 切換比對）
 const OPEN_METEO_MODEL_OPTIONS = [
@@ -173,7 +229,7 @@ const snapshotChartsByCat = computed(() => {
 
 function isCategoryAvailableInSnapshot(catId) {
   if (!isSnapshotMode.value) return true;
-  if (catId === "moisture") return false;
+  if (catId === "moisture" || catId === "snowline") return false;
   return (snapshotChartsByCat.value[catId]?.length || 0) > 0;
 }
 
@@ -449,6 +505,16 @@ const activeOmHourlyPrecip = computed(() => {
   return pointData.value?.open_meteo_hourly_precip || null;
 });
 
+const activeOmHourlySnow = computed(() => {
+  if (selectedOmModel.value !== "best_match") {
+    const m = omModelsMap.value[selectedOmModel.value];
+    if (m?.hourly_snow && Object.keys(m.hourly_snow).length > 0) {
+      return m.hourly_snow;
+    }
+  }
+  return pointData.value?.open_meteo_hourly_snow || null;
+});
+
 const activeOmCloudProfile = computed(() => {
   if (selectedOmModel.value !== "best_match") {
     const m = omModelsMap.value[selectedOmModel.value];
@@ -458,6 +524,37 @@ const activeOmCloudProfile = computed(() => {
   }
   return pointData.value?.cloud_profile || [];
 });
+
+function interpolateUpperTempAtEle(levels, eleM) {
+  if (!levels || typeof levels !== "object" || eleM === null || eleM === undefined) return null;
+  const pts = [];
+  const pairs = [
+    ["925hPa", 750],
+    ["850hPa", 1500],
+    ["800hPa", 2000],
+    ["700hPa", 3000],
+    ["600hPa", 4200]
+  ];
+  for (const [key, alt] of pairs) {
+    const t = levels[key]?.temp;
+    if (t !== null && t !== undefined && Number.isFinite(Number(t))) {
+      pts.push([alt, Number(t)]);
+    }
+  }
+  if (!pts.length) return null;
+  if (eleM <= pts[0][0]) {
+    return Math.round((pts[0][1] + (pts[0][0] - eleM) * 0.006) * 10) / 10;
+  }
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [a1, t1] = pts[i];
+    const [a2, t2] = pts[i + 1];
+    if (eleM >= a1 && eleM <= a2 && a2 > a1) {
+      return Math.round((t1 + ((eleM - a1) / (a2 - a1)) * (t2 - t1)) * 10) / 10;
+    }
+  }
+  const [lastA, lastT] = pts[pts.length - 1];
+  return Math.round((lastT - (eleM - lastA) * 0.006) * 10) / 10;
+}
 
 function computeSlotPrecipMm(sl, defaultHours, hourlyMap) {
   if (hourlyMap && sl?.start_time) {
@@ -490,6 +587,133 @@ function computeSlotPrecipMm(sl, defaultHours, hourlyMap) {
     return Math.round(Number(sl.precip_mm) * 10) / 10;
   }
   return null;
+}
+
+function computeSlotSnowInfo(sl, defaultHours, hourlySnowMap, precipMm, cloudSlots, ptEle) {
+  const empty = {
+    status: "none",
+    snowCm: null,
+    estimated: false,
+    freezingM: null,
+    upperTemp: null
+  };
+  if (!sl?.start_time) return empty;
+  const s = String(sl.start_time).trim().replace(" ", "T");
+  const e = String(sl.end_time || "").trim().replace(" ", "T");
+  const startMs = Date.parse(s.slice(0, 13) + ":00:00Z");
+  if (!Number.isFinite(startMs)) return empty;
+
+  let spanHours = defaultHours;
+  if (e.length >= 13) {
+    const endMs = Date.parse(e.slice(0, 13) + ":00:00Z");
+    if (Number.isFinite(endMs) && endMs > startMs) {
+      spanHours = Math.min(24, Math.max(1, Math.round((endMs - startMs) / 3600000)));
+    }
+  }
+  const endMs = startMs + spanHours * 3600000;
+
+  let directSnow = 0;
+  let matchedSnow = false;
+  if (hourlySnowMap) {
+    for (let h = 0; h < spanHours; h++) {
+      const key = new Date(startMs + h * 3600000).toISOString().slice(0, 13);
+      if (hourlySnowMap[key] !== undefined) {
+        directSnow += Number(hourlySnowMap[key]) || 0;
+        matchedSnow = true;
+      }
+    }
+  }
+
+  let minFreeze = null;
+  let minUpperTemp = null;
+  if (Array.isArray(cloudSlots) && cloudSlots.length) {
+    let nearestDist = Infinity;
+    let nearestSlot = null;
+    let foundInside = false;
+    for (const csl of cloudSlots) {
+      const cs = String(csl.time || "").trim().replace(" ", "T");
+      const cMs = Date.parse(cs.slice(0, 13) + ":00:00Z");
+      if (!Number.isFinite(cMs)) continue;
+      if (cMs >= startMs && cMs < endMs) {
+        foundInside = true;
+        if (csl.freezing_m !== null && csl.freezing_m !== undefined) {
+          minFreeze = minFreeze === null ? csl.freezing_m : Math.min(minFreeze, csl.freezing_m);
+        }
+        const ut = interpolateUpperTempAtEle(csl.levels, ptEle);
+        if (ut !== null) {
+          minUpperTemp = minUpperTemp === null ? ut : Math.min(minUpperTemp, ut);
+        }
+      } else {
+        const dist = Math.min(Math.abs(cMs - startMs), Math.abs(cMs - endMs));
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearestSlot = csl;
+        }
+      }
+    }
+    if (!foundInside && nearestSlot && nearestDist <= 3 * 3600000) {
+      if (nearestSlot.freezing_m !== null && nearestSlot.freezing_m !== undefined) {
+        minFreeze = nearestSlot.freezing_m;
+      }
+      const ut = interpolateUpperTempAtEle(nearestSlot.levels, ptEle);
+      if (ut !== null) minUpperTemp = ut;
+    }
+  }
+
+  const hasEle = ptEle !== null && ptEle !== undefined && Number.isFinite(Number(ptEle));
+  const isSnowCold =
+    (hasEle && minFreeze !== null && ptEle >= minFreeze - 150) ||
+    (minUpperTemp !== null && minUpperTemp <= 1.0);
+  const isSleetCold =
+    (hasEle && minFreeze !== null && ptEle >= minFreeze - 400) ||
+    (minUpperTemp !== null && minUpperTemp <= 2.5);
+
+  const pVal = precipMm !== null && precipMm !== undefined ? Number(precipMm) : 0;
+
+  if (matchedSnow && directSnow >= 0.05) {
+    const combined = pVal > directSnow && isSnowCold ? pVal : directSnow;
+    return {
+      status: "snow",
+      snowCm: Math.round(combined * 10) / 10,
+      estimated: false,
+      freezingM: minFreeze,
+      upperTemp: minUpperTemp
+    };
+  }
+  if (pVal >= 0.1 && isSnowCold) {
+    return {
+      status: "snow",
+      snowCm: Math.round(pVal * 10) / 10,
+      estimated: true,
+      freezingM: minFreeze,
+      upperTemp: minUpperTemp
+    };
+  }
+  if (pVal >= 0.1 && isSleetCold) {
+    return {
+      status: "sleet",
+      snowCm: null,
+      estimated: true,
+      freezingM: minFreeze,
+      upperTemp: minUpperTemp
+    };
+  }
+  if (isSnowCold && (hasEle ? ptEle >= 1500 : true)) {
+    return {
+      status: "freeze",
+      snowCm: null,
+      estimated: false,
+      freezingM: minFreeze,
+      upperTemp: minUpperTemp
+    };
+  }
+  return {
+    status: "none",
+    snowCm: null,
+    estimated: false,
+    freezingM: minFreeze,
+    upperTemp: minUpperTemp
+  };
 }
 
 async function loadOpenMeteoModels(force = false) {
@@ -683,10 +907,15 @@ function parseBeaufortNum(bfStr) {
   return m ? parseInt(m[0], 10) : null;
 }
 
-// 專家行前預報快覽（基於未來 72h 逐 3 小時預報 + 海拔校正 + 日出日落）
+// 專家行前預報快覽（基於未來 72h 逐 3 小時預報 + 海拔校正 + 高空降雪／雪線判讀 + 日出日落）
 const expertBrief = computed(() => {
   const slots = pointData.value?.forecast_3d?.slots || [];
   if (!slots.length) return null;
+
+  const hourlyPrecip = activeOmHourlyPrecip.value;
+  const hourlySnow = activeOmHourlySnow.value;
+  const cloudSlots = activeOmCloudProfile.value || [];
+  const ptEle = effectiveElevationM.value;
 
   let minAdj = Infinity;
   let maxAdj = -Infinity;
@@ -696,6 +925,11 @@ const expertBrief = computed(() => {
   let maxPopSlot = null;
   let totalPrecip72h = 0;
   let hasPrecipData = false;
+  let totalSnow72h = 0;
+  let hasSnowSignal = false;
+  let hasSleetSignal = false;
+  let minFreeze72h = Infinity;
+  let minUpperTemp72h = Infinity;
   let maxWindMs = -1;
   let maxBf = -1;
   let maxWindDir = "";
@@ -726,11 +960,25 @@ const expertBrief = computed(() => {
         if (hr >= 12 && hr < 18) afternoonMaxPop = Math.max(afternoonMaxPop, pop);
       }
     }
-    const pm = computeSlotPrecipMm(sl, 3, activeOmHourlyPrecip.value);
+    const pm = computeSlotPrecipMm(sl, 3, hourlyPrecip);
     if (pm !== null && pm >= 0) {
       totalPrecip72h += pm;
       hasPrecipData = true;
     }
+    const snowInfo = computeSlotSnowInfo(sl, 3, hourlySnow, pm, cloudSlots, ptEle);
+    if (snowInfo.freezingM !== null && snowInfo.freezingM < minFreeze72h) {
+      minFreeze72h = snowInfo.freezingM;
+    }
+    if (snowInfo.upperTemp !== null && snowInfo.upperTemp < minUpperTemp72h) {
+      minUpperTemp72h = snowInfo.upperTemp;
+    }
+    if (snowInfo.status === "snow") {
+      hasSnowSignal = true;
+      totalSnow72h += snowInfo.snowCm || 0;
+    } else if (snowInfo.status === "sleet") {
+      hasSleetSignal = true;
+    }
+
     const ws = parseFloat(sl.wind);
     const bf = parseBeaufortNum(sl.beaufort);
     if ((Number.isFinite(ws) && ws > maxWindMs) || (bf !== null && bf > maxBf)) {
@@ -741,16 +989,44 @@ const expertBrief = computed(() => {
     if (isFogLikely(sl)) fogCount++;
   }
 
+  const totalSnowRounded = Math.round(totalSnow72h * 10) / 10;
+  const minFreezeVal = Number.isFinite(minFreeze72h) ? minFreeze72h : null;
+  const minUpperVal = Number.isFinite(minUpperTemp72h) ? Math.round(minUpperTemp72h * 10) / 10 : null;
+  const effectiveMinCold =
+    minUpperVal !== null && ptEle !== null && ptEle >= 1800
+      ? Math.min(minAdj, Math.round(minUpperVal))
+      : minAdj;
+
   const tips = [];
-  if (minAdj <= 3) {
+  if (hasSnowSignal) {
+    const snowDesc = totalSnowRounded > 0 ? `推估累計降雪約 ${totalSnowRounded} cm` : "局部陣雪機率";
+    const fzDesc = minFreezeVal !== null ? `，0°C 線最低降至 ${minFreezeVal.toLocaleString()}m` : "";
+    const utDesc = minUpperVal !== null ? `（高空推估低溫約 ${minUpperVal}°C）` : "";
+    tips.push({
+      tone: "snow",
+      text: `❄️ 高山降雪提醒：未來 72h 具降雪條件（${snowDesc}${fzDesc}）${utDesc}，路面易結冰濕滑，請備妥冰爪、防寒與防水裝備。`
+    });
+  } else if (hasSleetSignal) {
+    const fzDesc = minFreezeVal !== null ? `（0°C 線最低 ${minFreezeVal.toLocaleString()}m）` : "";
+    tips.push({
+      tone: "snow",
+      text: `🌨️ 雨夾雪／結冰提醒：未來 72h 降水時段氣溫接近冰點${fzDesc}，高海拔步道易有凍雨、雨夾雪或黑冰，請加強防滑保暖。`
+    });
+  } else if (minFreezeVal !== null && ptEle !== null && ptEle >= minFreezeVal - 200) {
+    const utDesc = minUpperVal !== null ? `，高空推估低溫約 ${minUpperVal}°C` : "";
     tips.push({
       tone: "cold",
-      text: `點位推估夜間低溫約 ${minAdj}°C，高海拔易有結霜與失溫風險，請備妥保暖羽絨與防風雨層。`
+      text: `🧊 結冰／結霜提醒：未來 72h 0°C 凍結線最低降至 ${minFreezeVal.toLocaleString()}m${utDesc}，夜間與背陰路段易結霜結冰。`
     });
-  } else if (minAdj <= 8) {
+  } else if (effectiveMinCold <= 3) {
+    tips.push({
+      tone: "cold",
+      text: `點位推估夜間低溫約 ${effectiveMinCold}°C，高海拔易有結霜與失溫風險，請備妥保暖羽絨與防風雨層。`
+    });
+  } else if (effectiveMinCold <= 8) {
     tips.push({
       tone: "info",
-      text: `點位推估最低溫約 ${minAdj}°C，營地停留與休息時請注意核心保暖。`
+      text: `點位推估最低溫約 ${effectiveMinCold}°C，營地停留與休息時請注意核心保暖。`
     });
   }
 
@@ -785,6 +1061,11 @@ const expertBrief = computed(() => {
     hasTemp: Number.isFinite(minAdj),
     minAdj,
     maxAdj,
+    minUpperVal,
+    minFreezeVal,
+    hasSnowSignal,
+    hasSleetSignal,
+    totalSnow72h: totalSnowRounded > 0 ? totalSnowRounded : null,
     minRaw: Number.isFinite(minRaw) ? Math.round(minRaw) : null,
     maxRaw: Number.isFinite(maxRaw) ? Math.round(maxRaw) : null,
     maxPop: maxPop >= 0 ? maxPop : null,
@@ -795,7 +1076,7 @@ const expertBrief = computed(() => {
     maxWindMs: maxWindMs >= 0 ? maxWindMs : null,
     maxBf: maxBf >= 0 ? maxBf : null,
     maxWindDir,
-    tips: tips.slice(0, 3)
+    tips: tips.slice(0, 4)
   };
 });
 
@@ -1031,6 +1312,7 @@ const modelCompareRows = computed(() => {
 const modelCompare3h = computed(() => {
   const map = omModelsMap.value || {};
   const matchedLevel = autoMatchedLevel.value;
+  const ptEle = effectiveElevationM.value;
   const slotLimit = 56;
 
   // 建立時間軸（優先取涵蓋天數最完整的模式，最多 56 筆 = 7 天逐 3h）
@@ -1057,7 +1339,7 @@ const modelCompare3h = computed(() => {
   const dateSet = new Set();
   const modelTotals = {};
   for (const mk of COMPARE_MODEL_KEYS) {
-    modelTotals[mk] = { mm: 0, hasMm: false };
+    modelTotals[mk] = { mm: 0, hasMm: false, snowCm: 0, hasSnow: false };
   }
 
   const allSlots = timeList.map((ts, idx) => {
@@ -1080,6 +1362,7 @@ const modelCompare3h = computed(() => {
       const sl = profileLookup[mk]?.get(ts.slice(0, 13)) || null;
       const lv = sl?.levels?.[matchedLevel.key] || {};
       const hourlyMap = map[mk]?.hourly_precip || null;
+      const hourlySnowMap = map[mk]?.hourly_snow || null;
 
       let precipMm = null;
       if (hourlyMap && Number.isFinite(startMs)) {
@@ -1099,13 +1382,47 @@ const modelCompare3h = computed(() => {
         }
       }
 
+      let directSnow = 0;
+      let matchedSnow = false;
+      if (hourlySnowMap && Number.isFinite(startMs)) {
+        for (let h = 0; h < 3; h++) {
+          const hk = new Date(startMs + h * 3600000).toISOString().slice(0, 13);
+          if (hourlySnowMap[hk] !== undefined) {
+            directSnow += Number(hourlySnowMap[hk]) || 0;
+            matchedSnow = true;
+          }
+        }
+      }
+      const fz = sl?.freezing_m ?? null;
+      const upperT = sl?.levels ? interpolateUpperTempAtEle(sl.levels, ptEle) : null;
+      const hasEle = ptEle !== null && ptEle !== undefined && Number.isFinite(Number(ptEle));
+      const isSnowCold =
+        (hasEle && fz !== null && ptEle >= fz - 150) || (upperT !== null && upperT <= 1.0);
+
+      let snowCm = matchedSnow ? Math.round(directSnow * 10) / 10 : null;
+      let snowEstimated = false;
+      if (directSnow >= 0.05) {
+        const combined = precipMm !== null && precipMm > directSnow && isSnowCold ? precipMm : directSnow;
+        snowCm = Math.round(combined * 10) / 10;
+      } else if (precipMm !== null && precipMm >= 0.1 && isSnowCold) {
+        snowCm = Math.round(precipMm * 10) / 10;
+        snowEstimated = true;
+      }
+      if (snowCm !== null && snowCm > 0) {
+        modelTotals[mk].snowCm += snowCm;
+        modelTotals[mk].hasSnow = true;
+      }
+
       const windMs = lv.wind_ms ?? null;
       cells[mk] = {
         precipMm,
+        snowCm,
+        snowEstimated,
+        freezingM: fz,
         windMs,
         windBf: msToBeaufort(windMs),
         rh: lv.rh ?? null,
-        temp: lv.temp ?? null
+        temp: upperT !== null ? upperT : (lv.temp ?? null)
       };
     }
 
@@ -1125,9 +1442,13 @@ const modelCompare3h = computed(() => {
       : allSlots.filter((s) => s.dateKey === compareDateFilter.value);
 
   const headerTotals = {};
+  const headerSnowTotals = {};
   for (const mk of COMPARE_MODEL_KEYS) {
     headerTotals[mk] = modelTotals[mk].hasMm
       ? Math.round(modelTotals[mk].mm * 10) / 10
+      : null;
+    headerSnowTotals[mk] = modelTotals[mk].hasSnow
+      ? Math.round(modelTotals[mk].snowCm * 10) / 10
       : null;
   }
 
@@ -1135,7 +1456,8 @@ const modelCompare3h = computed(() => {
     matchedLevel,
     dateOptions: datesSeen,
     slots: filteredSlots,
-    headerTotals
+    headerTotals,
+    headerSnowTotals
   };
 });
 
@@ -1143,6 +1465,9 @@ const modelCompare3h = computed(() => {
 const grouped3dForecast = computed(() => {
   const slots = pointData.value?.forecast_3d?.slots || [];
   const hourlyMap = activeOmHourlyPrecip.value;
+  const hourlySnow = activeOmHourlySnow.value;
+  const cloudSlots = activeOmCloudProfile.value || [];
+  const ptEle = effectiveElevationM.value;
   const groups = [];
   const map = new Map();
   for (const sl of slots) {
@@ -1157,12 +1482,19 @@ const grouped3dForecast = computed(() => {
     const endHm = String(sl.end_time || "").replace("T", " ").slice(11, 16);
     const shortWindDir = String(sl.wind_dir || "").replace("風", "");
     const bfNum = parseBeaufortNum(sl.beaufort);
+    const precipMm = computeSlotPrecipMm(sl, 3, hourlyMap);
+    const snowInfo = computeSlotSnowInfo(sl, 3, hourlySnow, precipMm, cloudSlots, ptEle);
     map.get(dateKey).slots.push({
       ...sl,
       timeRange: endHm ? `${startHm.slice(0, 2)}–${endHm.slice(0, 2)}` : startHm,
       adjTemp: adjustTempVal(sl.temp),
       popNum: Number.isFinite(parseFloat(sl.pop)) ? parseFloat(sl.pop) : null,
-      precipMm: computeSlotPrecipMm(sl, 3, hourlyMap),
+      precipMm,
+      snowStatus: snowInfo.status,
+      snowCm: snowInfo.snowCm,
+      snowEstimated: snowInfo.estimated,
+      upperTemp: snowInfo.upperTemp,
+      freezingM: snowInfo.freezingM,
       windLabel:
         bfNum !== null
           ? `${shortWindDir ? `${shortWindDir} ` : ""}${bfNum}級`
@@ -1180,6 +1512,9 @@ const grouped3dForecast = computed(() => {
 const grouped7dForecast = computed(() => {
   const slots = pointData.value?.forecast_7d?.slots || [];
   const hourlyMap = activeOmHourlyPrecip.value;
+  const hourlySnow = activeOmHourlySnow.value;
+  const cloudSlots = activeOmCloudProfile.value || [];
+  const ptEle = effectiveElevationM.value;
   const groups = [];
   const map = new Map();
   for (const sl of slots) {
@@ -1192,12 +1527,19 @@ const grouped7dForecast = computed(() => {
     }
     const hr = parseInt(String(sl.start_time || "").slice(11, 13), 10);
     const isDay = Number.isFinite(hr) ? hr >= 6 && hr < 18 : !map.get(dateKey).day;
+    const precipMm = computeSlotPrecipMm(sl, 12, hourlyMap);
+    const snowInfo = computeSlotSnowInfo(sl, 12, hourlySnow, precipMm, cloudSlots, ptEle);
     const enriched = {
       ...sl,
       adjMin: adjustTempVal(sl.min_temp || sl.temp),
       adjMax: adjustTempVal(sl.max_temp || sl.temp),
       popNum: Number.isFinite(parseFloat(sl.pop)) ? parseFloat(sl.pop) : null,
-      precipMm: computeSlotPrecipMm(sl, 12, hourlyMap)
+      precipMm,
+      snowStatus: snowInfo.status,
+      snowCm: snowInfo.snowCm,
+      snowEstimated: snowInfo.estimated,
+      upperTemp: snowInfo.upperTemp,
+      freezingM: snowInfo.freezingM
     };
     if (isDay && !map.get(dateKey).day) {
       map.get(dateKey).day = enriched;
@@ -1271,6 +1613,70 @@ async function loadOverview() {
   }
 }
 
+async function loadSnowlineOverview(force = false) {
+  const mk = snowlineModel.value || "best_match";
+  if (!force && snowlineCache.value[mk]) {
+    snowlineData.value = snowlineCache.value[mk];
+    snowlineError.value = "";
+    return;
+  }
+  snowlineLoading.value = true;
+  snowlineError.value = "";
+  try {
+    const res = await fetch(
+      `/api/weather/snowline?model=${encodeURIComponent(mk)}`,
+      { credentials: "same-origin" }
+    );
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || "無法載入全台雪線／0°C 線資訊");
+    }
+    snowlineCache.value = { ...snowlineCache.value, [mk]: data };
+    snowlineData.value = data;
+    const peaks = Array.isArray(data.peaks) ? data.peaks : [];
+    if (peaks.length && !peaks.some((p) => p.id === selectedSnowPeakId.value)) {
+      selectedSnowPeakId.value = peaks[0].id;
+    }
+  } catch (err) {
+    snowlineError.value = err.message || "載入雪線資訊失敗";
+  } finally {
+    snowlineLoading.value = false;
+  }
+}
+
+function selectSnowlineModel(mk) {
+  snowlineModel.value = mk;
+  loadSnowlineOverview(false);
+}
+
+async function jumpToSnowPeakForecast(peak) {
+  if (!peak) return;
+  activeMainTab.value = "weather";
+  weatherReportTab.value = "forecast";
+  await nextTick();
+  queryCoordinate(peak.lat, peak.lon, peak.name, "高山雪線指標", true, false);
+}
+
+function getSnowRiskMeta(risk) {
+  if (risk === "snow") return { label: "❄️ 降雪訊號", cls: "snow-risk-snow" };
+  if (risk === "sleet") return { label: "🌨️ 雨夾雪機率", cls: "snow-risk-sleet" };
+  if (risk === "frost") return { label: "🧊 結霜／結冰", cls: "snow-risk-frost" };
+  return { label: "暫無雪訊", cls: "snow-risk-none" };
+}
+
+function formatSnowTimeShort(iso) {
+  if (!iso) return "";
+  const s = String(iso).replace("T", " ");
+  return `${s.slice(5, 10).replace("-", "/")} ${s.slice(11, 16)}`;
+}
+
+function getSnowlineHeightPct(meters) {
+  if (meters === null || meters === undefined || !Number.isFinite(Number(meters))) return 0;
+  // 圖表垂直刻度：1,500m（0%）～ 5,000m（100%）
+  const clamped = Math.max(1500, Math.min(5000, Number(meters)));
+  return Math.round(((clamped - 1500) / 3500) * 100);
+}
+
 async function selectCategory(catId, force = false) {
   if (isSnapshotMode.value) {
     if (!isCategoryAvailableInSnapshot(catId)) return;
@@ -1290,6 +1696,11 @@ async function selectCategory(catId, force = false) {
   categoryError.value = "";
   if (catId === "moisture") {
     categoryLoading.value = false;
+    return;
+  }
+  if (catId === "snowline") {
+    categoryLoading.value = false;
+    await loadSnowlineOverview(force);
     return;
   }
   if (!force && categoryCache.value[catId]?.length) {
@@ -2581,9 +2992,12 @@ function exitSnapshotReplay() {
     if (
       activeMainTab.value === "cwa" &&
       activeCategory.value !== "moisture" &&
+      activeCategory.value !== "snowline" &&
       !categoryCache.value[activeCategory.value]?.length
     ) {
       selectCategory(activeCategory.value, false);
+    } else if (activeMainTab.value === "cwa" && activeCategory.value === "snowline") {
+      loadSnowlineOverview(false);
     }
   } else if (targetMarker?.dragging) {
     targetMarker.dragging.enable();
@@ -2848,11 +3262,11 @@ onBeforeUnmount(() => {
         role="tab"
         :aria-selected="activeMainTab === 'cwa'"
         :disabled="isSnapshotMode && !snapshotHasCharts"
-        :title="isSnapshotMode && !snapshotHasCharts ? '此快照未封存中央氣象局圖資' : ''"
+        :title="isSnapshotMode && !snapshotHasCharts ? '此快照未封存全台天氣觀測圖資' : ''"
         :class="['main-tab-btn', { active: activeMainTab === 'cwa' }]"
         @click="(!isSnapshotMode || snapshotHasCharts) && (activeMainTab = 'cwa')"
       >
-        中央氣象局
+        全台天氣觀測
         <template v-if="isSnapshotMode">
           （{{ snapshotHasCharts ? `${snapshotChartsList.length} 張` : "無快照" }}）
         </template>
@@ -2860,7 +3274,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- =================================================== -->
-    <!-- 分頁三：中央氣象局（雷達／雨量／預報／氣壓／水氣／衛星／波浪／颱風） -->
+    <!-- 分頁三：全台天氣觀測（雷達／雨量／預報／氣壓／水氣／雪線／衛星／波浪／颱風） -->
     <!-- =================================================== -->
     <section v-show="activeMainTab === 'cwa'" class="overview-panel">
       <div class="cat-strip">
@@ -2871,8 +3285,8 @@ onBeforeUnmount(() => {
           :disabled="isSnapshotMode && !isCategoryAvailableInSnapshot(cat.id)"
           :title="
             isSnapshotMode && !isCategoryAvailableInSnapshot(cat.id)
-              ? cat.id === 'moisture'
-                ? '水氣動態為即時互動圖，無快照資料'
+              ? cat.id === 'moisture' || cat.id === 'snowline'
+                ? '此項為即時互動圖資，無快照資料'
                 : '此快照未封存此分類圖資'
               : ''
           "
@@ -2958,6 +3372,311 @@ onBeforeUnmount(() => {
           <p class="moisture-tip">
             判讀提示：<strong>850 hPa（約 1,500m）</strong>看東北季風／西南風與中低海拔水氣，<strong>700 hPa（約 3,000m）</strong>看百岳高山與華南雲雨帶；拖動畫面下方時間軸或按播放即可觀察未來幾天水氣靠近過程。
           </p>
+        </template>
+
+        <!-- 雪線／0°C 線（全台主要高山 0°C 凍結線高度、降雪訊號與 Windy 雪訊地圖） -->
+        <template v-else-if="!isSnapshotMode && activeCategory === 'snowline'">
+          <div class="snowline-head-bar">
+            <div class="moisture-ctrl-group">
+              <span class="moisture-ctrl-label">雪線模式</span>
+              <div class="sub-item-pills">
+                <button
+                  v-for="m in OPEN_METEO_MODEL_OPTIONS"
+                  :key="`sl-${m.key}`"
+                  type="button"
+                  :class="['sub-pill', { active: snowlineModel === m.key }]"
+                  :disabled="snowlineLoading && snowlineModel === m.key"
+                  @click="selectSnowlineModel(m.key)"
+                >
+                  {{ m.short }}
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              :disabled="snowlineLoading"
+              @click="loadSnowlineOverview(true)"
+            >
+              {{ snowlineLoading ? "更新中..." : "重新整理" }}
+            </button>
+          </div>
+
+          <div v-if="snowlineLoading && !snowlineData" class="viewer-state">
+            正在抓取全台 7 座指標高山 0°C 雪線與降雪趨勢...
+          </div>
+          <div v-else-if="snowlineError && !snowlineData" class="viewer-state viewer-state-warn">
+            {{ snowlineError }}
+          </div>
+          <template v-else-if="snowlineData">
+            <!-- 全台 0°C 雪線總覽指標 -->
+            <div class="snowline-summary-grid">
+              <div class="snowline-stat-card">
+                <span class="snowline-stat-label">目前全台最低 0°C 線</span>
+                <strong
+                  :class="[
+                    'snowline-stat-val',
+                    (snowlineData.summary?.lowest_now_m ?? 9999) <= 3500 ? 'val-ice' : ''
+                  ]"
+                >
+                  {{
+                    snowlineData.summary?.lowest_now_m != null
+                      ? `${snowlineData.summary.lowest_now_m.toLocaleString()} m`
+                      : "—"
+                  }}
+                </strong>
+                <span class="snowline-stat-sub">
+                  {{ snowlineData.summary?.lowest_now_peak || "指標高山" }}
+                </span>
+              </div>
+              <div class="snowline-stat-card">
+                <span class="snowline-stat-label">未來 72h 最低 0°C 線</span>
+                <strong
+                  :class="[
+                    'snowline-stat-val',
+                    (snowlineData.summary?.lowest_72h_m ?? 9999) <= 3500 ? 'val-ice' : ''
+                  ]"
+                >
+                  {{
+                    snowlineData.summary?.lowest_72h_m != null
+                      ? `${snowlineData.summary.lowest_72h_m.toLocaleString()} m`
+                      : "—"
+                  }}
+                </strong>
+                <span class="snowline-stat-sub">
+                  <template v-if="snowlineData.summary?.lowest_72h_peak">
+                    {{ snowlineData.summary.lowest_72h_peak }}
+                    <template v-if="snowlineData.summary?.lowest_72h_time">
+                      · {{ formatSnowTimeShort(snowlineData.summary.lowest_72h_time) }}
+                    </template>
+                  </template>
+                  <template v-else>—</template>
+                </span>
+              </div>
+              <div class="snowline-stat-card">
+                <span class="snowline-stat-label">72h 降雪／雨夾雪山區</span>
+                <strong
+                  :class="[
+                    'snowline-stat-val',
+                    (snowlineData.summary?.snow_peak_count ?? 0) > 0 ? 'val-ice' : ''
+                  ]"
+                >
+                  {{ snowlineData.summary?.snow_peak_count ?? 0 }} / {{ snowlineData.peaks?.length || 7 }} 區
+                </strong>
+                <span class="snowline-stat-sub">
+                  模式：{{ snowlineData.model_label || "綜合預設" }}
+                </span>
+              </div>
+            </div>
+
+            <!-- 7 大指標山區 0°C 雪線卡片（點擊切換下方 72h 趨勢圖，或一鍵查定點） -->
+            <div class="snowline-peaks-grid">
+              <div
+                v-for="pk in snowlineData.peaks"
+                :key="pk.id"
+                :class="[
+                  'snow-peak-card',
+                  { active: selectedSnowPeakId === pk.id, 'is-snow': pk.snow_risk === 'snow' }
+                ]"
+                @click="selectedSnowPeakId = pk.id"
+              >
+                <div class="snow-peak-top">
+                  <div>
+                    <strong class="snow-peak-name">{{ pk.name }}</strong>
+                    <span class="snow-peak-ele">{{ pk.ele_m.toLocaleString() }}m</span>
+                  </div>
+                  <span :class="['snow-risk-badge', getSnowRiskMeta(pk.snow_risk).cls]">
+                    <template v-if="pk.snow_risk === 'snow' && pk.est_snow_cm_72h > 0">
+                      ❄️ 約 {{ pk.est_snow_cm_72h }}cm
+                    </template>
+                    <template v-else>{{ getSnowRiskMeta(pk.snow_risk).label }}</template>
+                  </span>
+                </div>
+                <div class="snow-peak-region">{{ pk.region }}</div>
+
+                <div class="snow-peak-metrics">
+                  <div class="snow-metric-cell">
+                    <span>目前 0°C 線</span>
+                    <strong>
+                      {{ pk.current_freezing_m != null ? `${pk.current_freezing_m.toLocaleString()}m` : "—" }}
+                    </strong>
+                  </div>
+                  <div class="snow-metric-cell">
+                    <span>72h 最低雪線</span>
+                    <strong
+                      :class="
+                        pk.min_freezing_72h_m != null && pk.min_freezing_72h_m <= pk.ele_m + 150
+                          ? 'val-ice'
+                          : ''
+                      "
+                    >
+                      {{ pk.min_freezing_72h_m != null ? `${pk.min_freezing_72h_m.toLocaleString()}m` : "—" }}
+                    </strong>
+                  </div>
+                  <div class="snow-metric-cell">
+                    <span>72h 峰頂低溫</span>
+                    <strong
+                      :class="
+                        pk.min_peak_temp_72h != null && pk.min_peak_temp_72h <= 1 ? 'val-ice' : ''
+                      "
+                    >
+                      {{ pk.min_peak_temp_72h != null ? `${pk.min_peak_temp_72h}°C` : "—" }}
+                    </strong>
+                  </div>
+                </div>
+
+                <div class="snow-peak-foot">
+                  <span class="snow-peak-time">
+                    <template v-if="pk.min_freezing_72h_time">
+                      最低點：{{ formatSnowTimeShort(pk.min_freezing_72h_time) }}
+                    </template>
+                    <template v-else>—</template>
+                  </span>
+                  <button
+                    type="button"
+                    class="snow-jump-btn"
+                    @click.stop="jumpToSnowPeakForecast(pk)"
+                  >
+                    定點詳情 →
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 選定高山 72h 0°C 凍結線趨勢圖 -->
+            <div v-if="selectedSnowPeak?.timeline_72h?.length" class="snow-trend-card">
+              <div class="snow-trend-head">
+                <div>
+                  <strong>
+                    {{ selectedSnowPeak.name }}（{{ selectedSnowPeak.ele_m.toLocaleString() }}m）未來 72 小時 0°C 雪線走勢
+                  </strong>
+                  <span class="snow-trend-sub">
+                    藍線為該山峰海拔；柱狀低於或貼近藍線代表峰頂已達 0°C 結冰／降雪條件
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-outline btn-sm"
+                  @click="jumpToSnowPeakForecast(selectedSnowPeak)"
+                >
+                  前往 {{ selectedSnowPeak.name }} 7 天預報 →
+                </button>
+              </div>
+
+              <div class="snow-chart-shell">
+                <div class="snow-chart-yaxis">
+                  <span>5,000m</span>
+                  <span>3,800m</span>
+                  <span>2,600m</span>
+                  <span>1,500m</span>
+                </div>
+                <div class="snow-chart-stage">
+                  <!-- 山峰海拔參考線（與 134px 柱狀軌道完全對齊） -->
+                  <div class="snow-ref-overlay">
+                    <div
+                      class="snow-peak-ref-line"
+                      :style="{ bottom: `${getSnowlineHeightPct(selectedSnowPeak.ele_m)}%` }"
+                    >
+                      <span>峰頂 {{ selectedSnowPeak.ele_m.toLocaleString() }}m</span>
+                    </div>
+                  </div>
+                  <div class="snow-bars-row">
+                    <div
+                      v-for="(pt, idx) in selectedSnowPeak.timeline_72h"
+                      :key="pt.time || idx"
+                      class="snow-bar-col"
+                      :title="`${formatSnowTimeShort(pt.time)}｜0°C 線 ${pt.freezing_m ?? '—'}m｜峰頂約 ${pt.peak_temp ?? '—'}°C｜降水 ${pt.precip_mm ?? 0}mm${pt.snow_cm > 0 ? `｜降雪約 ${pt.snow_cm}cm` : ''}`"
+                    >
+                      <span v-if="pt.snow_cm > 0" class="snow-bar-flake">❄️</span>
+                      <div class="snow-bar-track">
+                        <div
+                          :class="[
+                            'snow-bar-fill',
+                            pt.snow_cm > 0
+                              ? 'is-snowing'
+                              : pt.freezing_m != null && pt.freezing_m <= selectedSnowPeak.ele_m + 150
+                                ? 'is-freezing'
+                                : ''
+                          ]"
+                          :style="{ height: `${getSnowlineHeightPct(pt.freezing_m)}%` }"
+                        ></div>
+                      </div>
+                      <span class="snow-bar-fz">
+                        {{ pt.freezing_m != null ? `${(pt.freezing_m / 1000).toFixed(1)}k` : "—" }}
+                      </span>
+                      <span class="snow-bar-time">
+                        {{ idx % 2 === 0 ? String(pt.time || "").slice(11, 13) : "" }}
+                      </span>
+                      <span v-if="idx === 0 || String(pt.time || '').slice(11, 13) === '00'" class="snow-bar-day">
+                        {{ String(pt.time || "").slice(5, 10).replace("-", "/") }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- Windy 全台降雪與 700hPa 氣溫互動地圖 -->
+          <div class="snow-windy-section">
+            <div class="moisture-toolbar">
+              <div class="moisture-ctrl-group">
+                <span class="moisture-ctrl-label">降雪圖層</span>
+                <div class="sub-item-pills">
+                  <button
+                    v-for="ov in SNOW_WINDY_OVERLAYS"
+                    :key="ov.id"
+                    type="button"
+                    :class="['sub-pill', { active: snowWindyOverlay === ov.id }]"
+                    @click="snowWindyOverlay = ov.id"
+                  >
+                    {{ ov.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="moisture-ctrl-group">
+                <span class="moisture-ctrl-label">模式</span>
+                <div class="sub-item-pills">
+                  <button
+                    v-for="pr in MOISTURE_PRODUCTS"
+                    :key="`sw-${pr.id}`"
+                    type="button"
+                    :class="['sub-pill', { active: snowWindyProduct === pr.id }]"
+                    @click="snowWindyProduct = pr.id"
+                  >
+                    {{ pr.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="moisture-ctrl-group moisture-ctrl-right">
+                <a
+                  :href="windySnowFullLink"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="ext-link-btn"
+                >
+                  開 Windy ↗
+                </a>
+              </div>
+            </div>
+
+            <div class="windy-moisture-wrap">
+              <iframe
+                :key="windySnowUrl"
+                :src="windySnowUrl"
+                class="windy-moisture-frame"
+                title="Windy 全台降雪與 0°C 高空氣溫互動地圖"
+                loading="lazy"
+                allowfullscreen
+              ></iframe>
+            </div>
+
+            <p class="moisture-tip">
+              雪線判讀提示：<strong>0°C 線（凍結層高度）</strong>通常落在 <strong>700 hPa（約 3,000m）</strong>上下；當 0°C 線降至山峰海拔附近且有水氣配合時即具降雪或結冰風險。因氣象網格平均海拔常低於實際百岳峰頂，本頁已依各山峰實測海拔與高空溫度層雙重推算。
+            </p>
+          </div>
         </template>
 
         <template v-else>
@@ -3621,17 +4340,37 @@ onBeforeUnmount(() => {
                 <span v-if="omModelsLoading" class="om-loading-tag">讀取模式中...</span>
               </div>
 
-              <!-- 專家 4 格快覽摘要（含海拔溫差校正 + 日出日落天黑） -->
+              <!-- 專家 4 格快覽摘要（含海拔溫差校正 + 高空雪線／降雪推估 + 日出日落天黑） -->
               <div v-if="expertBrief || sunTimes" class="brief-grid">
                 <div v-if="expertBrief?.hasTemp" class="brief-box">
                   <span class="brief-label">
                     {{ elevationTempAdjust.applied ? "點位推估氣溫（72h）" : "鄉鎮預報氣溫（72h）" }}
                   </span>
-                  <strong :class="['brief-val', expertBrief.minAdj <= 3 ? 'val-cold' : '']">
+                  <strong
+                    :class="[
+                      'brief-val',
+                      expertBrief.minAdj <= 3 || (expertBrief.minUpperVal !== null && expertBrief.minUpperVal <= 1)
+                        ? 'val-cold'
+                        : ''
+                    ]"
+                  >
                     {{ expertBrief.minAdj }}～{{ expertBrief.maxAdj }}°C
                   </strong>
                   <span class="brief-sub">
-                    <template v-if="elevationTempAdjust.applied">
+                    <template
+                      v-if="
+                        effectiveElevationM !== null &&
+                          effectiveElevationM >= 1800 &&
+                          expertBrief.minUpperVal !== null &&
+                          expertBrief.minUpperVal <= expertBrief.minAdj - 2
+                      "
+                    >
+                      高空推估低溫約 <strong>{{ expertBrief.minUpperVal }}°C</strong>
+                      <template v-if="expertBrief.minFreezeVal !== null">
+                        · 0°C 線最低 {{ expertBrief.minFreezeVal.toLocaleString() }}m
+                      </template>
+                    </template>
+                    <template v-else-if="elevationTempAdjust.applied">
                       鄉鎮 {{ expertBrief.minRaw }}～{{ expertBrief.maxRaw }}°C（海拔差 {{ elevationTempAdjust.deltaM > 0 ? `+${elevationTempAdjust.deltaM}` : elevationTempAdjust.deltaM }}m，{{ elevationTempAdjust.offsetC > 0 ? `+${elevationTempAdjust.offsetC}` : elevationTempAdjust.offsetC }}°C）
                     </template>
                     <template v-else>與鄉鎮代表點海拔接近</template>
@@ -3639,18 +4378,23 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div v-if="expertBrief" class="brief-box">
-                  <span class="brief-label">未來 72h 降雨機率／累積雨量</span>
+                  <span class="brief-label">未來 72h 降雨機率／累積雨雪</span>
                   <strong
                     :class="[
                       'brief-val',
-                      (expertBrief.maxPop ?? 0) >= 50 || (expertBrief.totalPrecip72h ?? 0) >= 15
-                        ? 'val-rain'
-                        : ''
+                      expertBrief.hasSnowSignal
+                        ? 'val-ice'
+                        : (expertBrief.maxPop ?? 0) >= 50 || (expertBrief.totalPrecip72h ?? 0) >= 15
+                          ? 'val-rain'
+                          : ''
                     ]"
                   >
                     {{ expertBrief.maxPop !== null ? `${expertBrief.maxPop}%` : "—" }}
                     <span v-if="expertBrief.totalPrecip72h !== null" class="brief-mm-inline">
-                      · 累積 {{ expertBrief.totalPrecip72h }} mm
+                      · {{ expertBrief.totalPrecip72h }} mm
+                    </span>
+                    <span v-if="expertBrief.totalSnow72h" class="brief-snow-inline">
+                      · ❄️ ~{{ expertBrief.totalSnow72h }} cm
                     </span>
                   </strong>
                   <span class="brief-sub">
@@ -3723,17 +4467,40 @@ onBeforeUnmount(() => {
                       <div
                         v-for="(sl, idx) in day.slots"
                         :key="idx"
-                        class="fc-row"
+                        :class="['fc-row', sl.snowStatus === 'snow' ? 'fc-row-snow' : '']"
                       >
                         <span class="fcr-time">{{ sl.timeRange }}</span>
                         <span class="fcr-wx">
                           {{ sl.weather || "—" }}
+                          <em v-if="sl.snowStatus === 'snow'" class="snow-chip">❄️ 降雪</em>
+                          <em v-else-if="sl.snowStatus === 'sleet'" class="sleet-chip">🌨️ 雨夾雪</em>
+                          <em v-else-if="sl.snowStatus === 'freeze'" class="freeze-chip">🧊 結冰</em>
                           <em v-if="sl.foggy" class="fog-chip">易霧</em>
                         </span>
-                        <span :class="['fcr-temp', sl.adjTemp !== null && sl.adjTemp <= 3 ? 'val-cold' : '']">
+                        <span
+                          :class="[
+                            'fcr-temp',
+                            (sl.adjTemp !== null && sl.adjTemp <= 3) ||
+                            (sl.upperTemp !== null && sl.upperTemp <= 1)
+                              ? 'val-cold'
+                              : ''
+                          ]"
+                        >
                           <template v-if="sl.adjTemp !== null">
                             {{ sl.adjTemp }}°
                             <small v-if="elevationTempAdjust.applied" class="raw-t">({{ sl.temp }}°)</small>
+                            <small
+                              v-if="
+                                effectiveElevationM !== null &&
+                                  effectiveElevationM >= 1800 &&
+                                  sl.upperTemp !== null &&
+                                  sl.upperTemp <= sl.adjTemp - 2
+                              "
+                              class="upper-t-chip"
+                              :title="`高空溫度層內插此海拔氣溫約 ${sl.upperTemp}°C`"
+                            >
+                              高空{{ Math.round(sl.upperTemp) }}°
+                            </small>
                           </template>
                           <template v-else>—</template>
                         </span>
@@ -3757,11 +4524,17 @@ onBeforeUnmount(() => {
                             >
                               {{ sl.precipMm.toFixed(1) }}mm
                             </span>
+                            <span v-if="sl.snowCm !== null && sl.snowCm > 0" class="fcr-snow">
+                              ❄️{{ sl.snowEstimated ? "~" : "" }}{{ sl.snowCm.toFixed(1) }}cm
+                            </span>
                           </span>
                           <span v-if="sl.popNum !== null" class="pop-bar-track">
                             <span
                               class="pop-bar-fill"
-                              :class="{ high: sl.popNum >= 50 || (sl.precipMm ?? 0) >= 5 }"
+                              :class="{
+                                high: sl.popNum >= 50 || (sl.precipMm ?? 0) >= 5,
+                                snow: sl.snowStatus === 'snow'
+                              }"
                               :style="{ width: `${Math.min(100, Math.max(0, sl.popNum))}%` }"
                             ></span>
                           </span>
@@ -3785,7 +4558,12 @@ onBeforeUnmount(() => {
                     <div class="fcw-periods">
                       <div v-if="day.day" class="fcw-cell">
                         <span class="fcw-tag">白天</span>
-                        <span class="fcw-wx">{{ day.day.weather || "—" }}</span>
+                        <span class="fcw-wx">
+                          {{ day.day.weather || "—" }}
+                          <em v-if="day.day.snowStatus === 'snow'" class="snow-chip">❄️ 降雪</em>
+                          <em v-else-if="day.day.snowStatus === 'sleet'" class="sleet-chip">🌨️ 雨夾雪</em>
+                          <em v-else-if="day.day.snowStatus === 'freeze'" class="freeze-chip">🧊 結冰</em>
+                        </span>
                         <span class="fcw-meta">
                           <strong>
                             {{ day.day.adjMin !== null && day.day.adjMax !== null ? `${day.day.adjMin}–${day.day.adjMax}°` : "—" }}
@@ -3803,12 +4581,20 @@ onBeforeUnmount(() => {
                             <template v-if="day.day.precipMm !== null">
                               {{ day.day.popNum !== null ? " · " : "" }}{{ day.day.precipMm.toFixed(1) }}mm
                             </template>
+                            <template v-if="day.day.snowCm !== null && day.day.snowCm > 0">
+                              · <span class="fcr-snow">❄️{{ day.day.snowEstimated ? "~" : "" }}{{ day.day.snowCm.toFixed(1) }}cm</span>
+                            </template>
                           </span>
                         </span>
                       </div>
                       <div v-if="day.night" class="fcw-cell">
                         <span class="fcw-tag night">晚上</span>
-                        <span class="fcw-wx">{{ day.night.weather || "—" }}</span>
+                        <span class="fcw-wx">
+                          {{ day.night.weather || "—" }}
+                          <em v-if="day.night.snowStatus === 'snow'" class="snow-chip">❄️ 降雪</em>
+                          <em v-else-if="day.night.snowStatus === 'sleet'" class="sleet-chip">🌨️ 雨夾雪</em>
+                          <em v-else-if="day.night.snowStatus === 'freeze'" class="freeze-chip">🧊 結冰</em>
+                        </span>
                         <span class="fcw-meta">
                           <strong>
                             {{ day.night.adjMin !== null && day.night.adjMax !== null ? `${day.night.adjMin}–${day.night.adjMax}°` : "—" }}
@@ -3826,6 +4612,9 @@ onBeforeUnmount(() => {
                             <template v-if="day.night.precipMm !== null">
                               {{ day.night.popNum !== null ? " · " : "" }}{{ day.night.precipMm.toFixed(1) }}mm
                             </template>
+                            <template v-if="day.night.snowCm !== null && day.night.snowCm > 0">
+                              · <span class="fcr-snow">❄️{{ day.night.snowEstimated ? "~" : "" }}{{ day.night.snowCm.toFixed(1) }}cm</span>
+                            </template>
                           </span>
                         </span>
                       </div>
@@ -3835,9 +4624,9 @@ onBeforeUnmount(() => {
               </template>
 
               <p class="credit-line">
-                資料來源：天氣現象／氣溫／降雨機率／風力取自<strong>中央氣象署鄉鎮天氣預報（F-D0047）</strong>；各時段定量降雨量（mm）取自 <strong>Open-Meteo（目前套用：{{ activeOmModelMeta.label }}）</strong>，可於上方自由切換或比對 ECMWF／GFS／JMA／ICON。
+                資料來源：天氣現象／氣溫／降雨機率／風力取自<strong>中央氣象署鄉鎮天氣預報（F-D0047）</strong>；各時段定量降雨量（mm）、降雪量（cm）與 0°C 雪線取自 <strong>Open-Meteo（目前套用：{{ activeOmModelMeta.label }}）</strong>，並結合點位 20m DTM 海拔與高空溫度層自動偵測降雪／雨夾雪／結冰。
                 <template v-if="elevationTempAdjust.applied">
-                  氣溫校正依標準直減率（-6°C / 1,000m），以點位 20m DTM（{{ elevationTempAdjust.pointEle }}m）與鄉鎮代表點（{{ elevationTempAdjust.townEle }}m）推算。
+                  氣溫校正依標準直減率（-6°C / 1,000m），以點位 20m DTM（{{ elevationTempAdjust.pointEle }}m）與鄉鎮代表點（{{ elevationTempAdjust.townEle }}m）推算；寒流過境時高空實測低溫將同步標示。
                 </template>
               </p>
             </div>
@@ -4105,6 +4894,13 @@ onBeforeUnmount(() => {
                   </button>
                   <button
                     type="button"
+                    :class="['om-pill', { active: compareMetric === 'snow' }]"
+                    @click="compareMetric = 'snow'"
+                  >
+                    ❄️ 逐 3h 降雪 (cm)
+                  </button>
+                  <button
+                    type="button"
                     :class="['om-pill', { active: compareMetric === 'wind' }]"
                     @click="compareMetric = 'wind'"
                   >
@@ -4171,6 +4967,9 @@ onBeforeUnmount(() => {
                         class="th-model-total"
                       >
                         7 日累計 {{ modelCompare3h.headerTotals[row.key] }} mm
+                        <template v-if="modelCompare3h.headerSnowTotals[row.key]">
+                          · ❄️{{ modelCompare3h.headerSnowTotals[row.key] }}cm
+                        </template>
                       </div>
                     </th>
                   </tr>
@@ -4194,6 +4993,11 @@ onBeforeUnmount(() => {
                               : compareMetric === 'rain' && (slot.cells[mk]?.precipMm ?? 0) > 0
                                 ? 'cell-light'
                                 : '',
+                          compareMetric === 'snow' && (slot.cells[mk]?.snowCm ?? 0) >= 1
+                            ? 'cell-snow-heavy'
+                            : compareMetric === 'snow' && (slot.cells[mk]?.snowCm ?? 0) > 0
+                              ? 'cell-snow'
+                              : '',
                           compareMetric === 'wind' && (slot.cells[mk]?.windBf ?? 0) >= 5
                             ? 'cell-wind'
                             : '',
@@ -4217,6 +5021,26 @@ onBeforeUnmount(() => {
                                 : "—"
                             }}
                           </strong>
+                          <span v-if="(slot.cells[mk]?.snowCm ?? 0) > 0" class="cell-snow-tag">
+                            ❄️{{ slot.cells[mk].snowEstimated ? "~" : "" }}{{ slot.cells[mk].snowCm.toFixed(1) }}cm
+                          </span>
+                        </template>
+
+                        <template v-else-if="compareMetric === 'snow'">
+                          <template v-if="(slot.cells[mk]?.snowCm ?? 0) > 0">
+                            <strong class="val-ice">
+                              ❄️ {{ slot.cells[mk].snowEstimated ? "~" : "" }}{{ slot.cells[mk].snowCm.toFixed(1) }} cm
+                            </strong>
+                            <span v-if="slot.cells[mk]?.freezingM != null" class="cell-sub">
+                              0°C {{ slot.cells[mk].freezingM }}m
+                            </span>
+                          </template>
+                          <template v-else>
+                            <span class="val-zero">0 cm</span>
+                            <span v-if="slot.cells[mk]?.freezingM != null" class="cell-sub">
+                              0°C {{ slot.cells[mk].freezingM }}m
+                            </span>
+                          </template>
                         </template>
 
                         <template v-else-if="compareMetric === 'wind'">
@@ -4255,6 +5079,9 @@ onBeforeUnmount(() => {
                               ]"
                             >
                               雨 {{ slot.cells[mk]?.precipMm !== null ? `${slot.cells[mk].precipMm.toFixed(1)}mm` : "—" }}
+                              <template v-if="(slot.cells[mk]?.snowCm ?? 0) > 0">
+                                · ❄️{{ slot.cells[mk].snowCm.toFixed(1) }}cm
+                              </template>
                             </span>
                             <span :class="(slot.cells[mk]?.windBf ?? 0) >= 5 ? 'val-wind' : ''">
                               風 {{ slot.cells[mk]?.windMs !== null ? `${slot.cells[mk].windMs}m/s` : "—" }}
@@ -8743,6 +9570,466 @@ onBeforeUnmount(() => {
   .snap-item-card {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+/* ===== 降雪／雨夾雪／高空低溫與全台雪線（0°C 線）樣式 ===== */
+.val-ice {
+  color: #0369a1;
+}
+
+.brief-snow-inline {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #0284c7;
+  margin-left: 2px;
+}
+
+.expert-tip.tip-snow {
+  background: #e0f2fe;
+  border-left-color: #0284c7;
+  color: #0c4a6e;
+}
+
+.fc-row-snow {
+  background: linear-gradient(90deg, rgba(224, 242, 254, 0.55), rgba(240, 249, 255, 0.25));
+}
+
+.snow-chip,
+.sleet-chip,
+.freeze-chip {
+  display: inline-block;
+  font-style: normal;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  margin-left: 4px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.snow-chip {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.sleet-chip {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.freeze-chip {
+  background: #f0f9ff;
+  color: #0e7490;
+  border: 1px solid #a5f3fc;
+}
+
+.upper-t-chip {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 0 4px;
+  border-radius: 4px;
+  margin-left: 3px;
+  white-space: nowrap;
+}
+
+.fcr-snow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 1px 5px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pop-bar-fill.snow {
+  background: linear-gradient(90deg, #38bdf8, #0284c7);
+}
+
+.cell-snow {
+  background: #f0f9ff;
+}
+
+.cell-snow-heavy {
+  background: #e0f2fe;
+}
+
+.cell-snow-tag {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #0369a1;
+  margin-left: 4px;
+}
+
+/* 全台雪線／0°C 線面板 */
+.snowline-head-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.snowline-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.snowline-stat-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.snowline-stat-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.snowline-stat-val {
+  font-size: 1.24rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+.snowline-stat-sub {
+  font-size: 0.76rem;
+  color: #475569;
+}
+
+.snowline-peaks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.snow-peak-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.snow-peak-card:hover {
+  border-color: #7dd3fc;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.08);
+}
+
+.snow-peak-card.active {
+  border-color: #0284c7;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.18);
+  background: #f8fcff;
+}
+
+.snow-peak-card.is-snow {
+  border-color: #38bdf8;
+}
+
+.snow-peak-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.snow-peak-name {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-right: 5px;
+}
+
+.snow-peak-ele {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.snow-peak-region {
+  font-size: 0.74rem;
+  color: #64748b;
+  margin-top: -4px;
+}
+
+.snow-risk-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.snow-risk-snow {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #7dd3fc;
+}
+
+.snow-risk-sleet {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.snow-risk-frost {
+  background: #ecfeff;
+  color: #0e7490;
+  border: 1px solid #a5f3fc;
+}
+
+.snow-risk-none {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.snow-peak-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 7px 8px;
+}
+
+.snow-metric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.snow-metric-cell span {
+  font-size: 0.68rem;
+  color: #64748b;
+}
+
+.snow-metric-cell strong {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.snow-peak-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.snow-peak-time {
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.snow-jump-btn {
+  border: 1px solid #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.snow-jump-btn:hover {
+  background: #e0f2fe;
+}
+
+/* 72h 0°C 雪線趨勢圖 */
+.snow-trend-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+
+.snow-trend-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.snow-trend-head strong {
+  display: block;
+  font-size: 0.94rem;
+  color: #0f172a;
+}
+
+.snow-trend-sub {
+  display: block;
+  font-size: 0.76rem;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.snow-chart-shell {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.snow-chart-yaxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  color: #64748b;
+  height: 150px;
+  padding-top: 16px;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.snow-chart-stage {
+  position: relative;
+  flex: 1;
+  min-width: 560px;
+  padding-top: 16px;
+}
+
+.snow-ref-overlay {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  right: 0;
+  height: 134px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.snow-peak-ref-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 2px dashed #0284c7;
+  pointer-events: none;
+}
+
+.snow-peak-ref-line span {
+  position: absolute;
+  right: 4px;
+  top: -18px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #0369a1;
+  background: rgba(240, 249, 255, 0.92);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.snow-bars-row {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(18px, 1fr));
+  gap: 4px;
+  align-items: end;
+}
+
+.snow-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+
+.snow-bar-flake {
+  position: absolute;
+  top: -16px;
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.snow-bar-track {
+  width: 100%;
+  height: 134px;
+  background: #e2e8f0;
+  border-radius: 4px 4px 2px 2px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.snow-bar-fill {
+  width: 100%;
+  background: #94a3b8;
+  border-radius: 4px 4px 0 0;
+  transition: height 0.2s ease;
+}
+
+.snow-bar-fill.is-freezing {
+  background: #38bdf8;
+}
+
+.snow-bar-fill.is-snowing {
+  background: linear-gradient(180deg, #0284c7, #38bdf8);
+}
+
+.snow-bar-fz {
+  font-size: 0.62rem;
+  color: #475569;
+  margin-top: 3px;
+  line-height: 1;
+}
+
+.snow-bar-time {
+  font-size: 0.64rem;
+  color: #64748b;
+  height: 12px;
+  line-height: 12px;
+  margin-top: 2px;
+}
+
+.snow-bar-day {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: #0369a1;
+  white-space: nowrap;
+  margin-top: 1px;
+}
+
+.snow-windy-section {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 14px;
+}
+
+@media (max-width: 640px) {
+  .snowline-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .snowline-peaks-grid {
+    grid-template-columns: 1fr;
+  }
+  .snow-peak-metrics {
+    padding: 6px;
   }
 }
 </style>

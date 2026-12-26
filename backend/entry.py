@@ -43,6 +43,15 @@ OPEN_METEO_MODELS = {
     "icon_seamless": {"label": "ICON 德國", "short": "ICON", "api_model": "icon_seamless"},
 }
 COMPARE_MODEL_KEYS = ("ecmwf_ifs025", "gfs_seamless", "jma_seamless", "icon_seamless")
+TAIWAN_SNOWLINE_PEAKS = (
+    {"id": "xueshan", "name": "雪山主峰", "region": "北部・雪山山脈", "lat": 24.3834, "lon": 121.2314, "ele_m": 3886},
+    {"id": "nanhu", "name": "南湖大山", "region": "北部・中央山脈北段", "lat": 24.3611, "lon": 121.4395, "ele_m": 3742},
+    {"id": "hehuan", "name": "合歡山／武嶺", "region": "中部・公路雪線指標", "lat": 24.1370, "lon": 121.2756, "ele_m": 3275},
+    {"id": "gandruwan", "name": "干卓萬山", "region": "中部・中央山脈中段", "lat": 23.9241, "lon": 121.1160, "ele_m": 3284},
+    {"id": "yushan", "name": "玉山主峰", "region": "中南部・全台最高峰", "lat": 23.4700, "lon": 120.9573, "ele_m": 3952},
+    {"id": "jiaminghu", "name": "嘉明湖／向陽山", "region": "南部・南二段指標", "lat": 23.2932, "lon": 121.0345, "ele_m": 3603},
+    {"id": "beidawu", "name": "北大武山", "region": "南端・高屏百岳指標", "lat": 22.6267, "lon": 120.7611, "ele_m": 3092},
+)
 MAX_FEEDBACK_IMAGES = 5
 MAX_WEATHER_SNAPSHOT_CHARTS = 30
 MEMBER_WEATHER_SNAPSHOT_LIMIT = 10
@@ -1911,6 +1920,48 @@ def extract_open_meteo_precip_maps(om_data) -> tuple:
     return hourly_map, daily_list
 
 
+def extract_open_meteo_snow_maps(om_data) -> tuple:
+    """從 Open-Meteo 回傳提取逐時降雪量 map（YYYY-MM-DDTHH -> cm）、每日累積降雪清單與最大積雪深度（cm）"""
+    if not isinstance(om_data, dict):
+        return {}, [], None
+    hourly = om_data.get("hourly") if isinstance(om_data.get("hourly"), dict) else {}
+    times = hourly.get("time") or []
+    snows = hourly.get("snowfall") or []
+    depths = hourly.get("snow_depth") or []
+    if not isinstance(times, list) or not times:
+        return {}, [], None
+
+    hourly_map = {}
+    daily_totals = {}
+    daily_order = []
+    max_depth_cm = None
+
+    for idx, t_str in enumerate(times):
+        ts = str(t_str)
+        h_key = ts[:13]
+        d_key = ts[:10]
+        if isinstance(snows, list) and idx < len(snows):
+            s_val = parse_finite_float(snows[idx])
+            if s_val is not None and s_val >= 0:
+                hourly_map[h_key] = round(s_val, 2)
+                if d_key not in daily_totals:
+                    daily_totals[d_key] = 0.0
+                    daily_order.append(d_key)
+                daily_totals[d_key] += s_val
+        if isinstance(depths, list) and idx < len(depths):
+            d_val = parse_finite_float(depths[idx])
+            if d_val is not None and d_val >= 0:
+                cm_val = round(d_val * 100.0, 1)
+                if max_depth_cm is None or cm_val > max_depth_cm:
+                    max_depth_cm = cm_val
+
+    daily_list = [
+        {"date": d, "cm": round(daily_totals[d], 1)}
+        for d in daily_order[:7]
+    ]
+    return hourly_map, daily_list, max_depth_cm
+
+
 def parse_open_meteo_cloud_profile(data) -> list:
     """解析 Open-Meteo 0~4,200m 五個登山常用等壓面（925/850/800/700/600 hPa）濕度、風速與氣溫"""
     if not isinstance(data, dict):
@@ -1925,6 +1976,8 @@ def parse_open_meteo_cloud_profile(data) -> list:
     freeze = hourly.get("freezing_level_height") or []
     t2m = hourly.get("temperature_2m") or []
     td2m = hourly.get("dew_point_2m") or []
+    snows = hourly.get("snowfall") or []
+    precips = hourly.get("precipitation") or []
 
     level_keys = ("925hPa", "850hPa", "800hPa", "700hPa", "600hPa")
     rh_map = {k: hourly.get(f"relative_humidity_{k}") or [] for k in level_keys}
@@ -2007,6 +2060,20 @@ def parse_open_meteo_cloud_profile(data) -> list:
             if fz is None and valid_pts and valid_pts[-1][1] > 0.0:
                 fz = valid_pts[-1][0] + (valid_pts[-1][1] / 6.0) * 1000.0
 
+        snow_sum = 0.0
+        has_snow = False
+        precip_sum = 0.0
+        has_precip = False
+        for j in range(i, min(i + 3, len(times))):
+            sv = at(snows, j)
+            if sv is not None and sv >= 0.0:
+                snow_sum += sv
+                has_snow = True
+            pv = at(precips, j)
+            if pv is not None and pv >= 0.0:
+                precip_sum += pv
+                has_precip = True
+
         slots.append(
             {
                 "time": str(times[i]),
@@ -2014,10 +2081,41 @@ def parse_open_meteo_cloud_profile(data) -> list:
                 "mid": int(round(at(c_mid, i))) if at(c_mid, i) is not None else None,
                 "freezing_m": int(round(fz)) if fz is not None else None,
                 "lcl_agl_m": lcl_agl,
+                "snowfall_cm": round(snow_sum, 2) if has_snow else None,
+                "precip_mm": round(precip_sum, 1) if has_precip else None,
                 "levels": levels,
             }
         )
     return slots
+
+
+def interpolate_upper_temp_at_ele(levels: dict, ele_m: float):
+    """依 925/850/800/700/600 hPa 高空氣溫線性內插目標海拔氣溫（°C）"""
+    if not isinstance(levels, dict):
+        return None
+    pts = []
+    for k, alt in (
+        ("925hPa", 750.0),
+        ("850hPa", 1500.0),
+        ("800hPa", 2000.0),
+        ("700hPa", 3000.0),
+        ("600hPa", 4200.0),
+    ):
+        lv = levels.get(k)
+        if isinstance(lv, dict) and lv.get("temp") is not None:
+            pts.append((alt, float(lv["temp"])))
+    if not pts:
+        return None
+    if ele_m <= pts[0][0]:
+        return round(pts[0][1] + (pts[0][0] - ele_m) * 0.006, 1)
+    for idx in range(len(pts) - 1):
+        a1, t1 = pts[idx]
+        a2, t2 = pts[idx + 1]
+        if a1 <= ele_m <= a2 and a2 > a1:
+            ratio = (ele_m - a1) / (a2 - a1)
+            return round(t1 + ratio * (t2 - t1), 1)
+    last_a, last_t = pts[-1]
+    return round(last_t - (ele_m - last_a) * 0.006, 1)
 
 
 def evaluate_canyon_rain_risk(rain_stations: list, weather_stations: list, local_alerts: list) -> dict:
@@ -2866,7 +2964,7 @@ class Default(WorkerEntrypoint):
         open_meteo_url = (
             "https://api.open-meteo.com/v1/forecast"
             f"?latitude={grid_lat:.3f}&longitude={grid_lon:.3f}"
-            "&hourly=precipitation,temperature_2m,dew_point_2m,cloud_cover_low,cloud_cover_mid,freezing_level_height,"
+            "&hourly=precipitation,snowfall,snow_depth,temperature_2m,dew_point_2m,cloud_cover_low,cloud_cover_mid,freezing_level_height,"
             "relative_humidity_925hPa,relative_humidity_850hPa,relative_humidity_800hPa,relative_humidity_700hPa,relative_humidity_600hPa,"
             "wind_speed_925hPa,wind_speed_850hPa,wind_speed_800hPa,wind_speed_700hPa,wind_speed_600hPa,"
             "temperature_925hPa,temperature_850hPa,temperature_800hPa,temperature_700hPa,temperature_600hPa"
@@ -2876,7 +2974,7 @@ class Default(WorkerEntrypoint):
             open_meteo_url += f"&models={spec['api_model']}"
         return await fetch_json_cached(
             open_meteo_url,
-            f"om_v5:{safe_key}:{grid_lat:.2f},{grid_lon:.2f}",
+            f"om_v6:{safe_key}:{grid_lat:.2f},{grid_lon:.2f}",
             ttl_sec=1800,
         )
 
@@ -2906,6 +3004,7 @@ class Default(WorkerEntrypoint):
             spec = OPEN_METEO_MODELS[mk]
             profile = parse_open_meteo_cloud_profile(om_data) if om_data else []
             hourly_precip, daily_precip = extract_open_meteo_precip_maps(om_data)
+            hourly_snow, daily_snow, max_snow_depth_cm = extract_open_meteo_snow_maps(om_data)
             models_out[mk] = {
                 "key": mk,
                 "label": spec["label"],
@@ -2915,6 +3014,9 @@ class Default(WorkerEntrypoint):
                 "cloud_profile": profile,
                 "hourly_precip": hourly_precip,
                 "daily_precip": daily_precip,
+                "hourly_snow": hourly_snow,
+                "daily_snow": daily_snow,
+                "max_snow_depth_cm": max_snow_depth_cm,
             }
 
         return json_response(
@@ -2922,6 +3024,182 @@ class Default(WorkerEntrypoint):
                 "ok": True,
                 "query": {"lat": round(lat, 5), "lon": round(lon, 5)},
                 "models": models_out,
+            }
+        )
+
+    async def handle_weather_snowline(self, request):
+        """全台主要高山 0°C 雪線高度與未來 72 小時降雪／結冰趨勢總覽"""
+        user, err = await self.require_login(request)
+        if err:
+            return err
+        rl_err = await self._check_weather_rate_limit(request, user)
+        if rl_err:
+            return rl_err
+
+        qs = parse_qs(urlparse(request.url).query)
+        req_model = (qs.get("model") or ["best_match"])[0].strip()
+        model_key = req_model if req_model in OPEN_METEO_MODELS else "best_match"
+
+        results = await asyncio.gather(
+            *[
+                self.fetch_open_meteo_for_model(pk["lat"], pk["lon"], model_key)
+                for pk in TAIWAN_SNOWLINE_PEAKS
+            ]
+        )
+
+        peaks_out = []
+        lowest_now_m = None
+        lowest_now_peak = ""
+        lowest_72h_m = None
+        lowest_72h_peak = ""
+        lowest_72h_time = ""
+        snow_peak_count = 0
+
+        for pk, (om_data, om_err) in zip(TAIWAN_SNOWLINE_PEAKS, results):
+            ele_m = float(pk["ele_m"])
+            profile = parse_open_meteo_cloud_profile(om_data) if om_data else []
+            _, _, max_depth_cm = extract_open_meteo_snow_maps(om_data)
+            slots_72h = profile[:24]
+
+            cur_slot = slots_72h[0] if slots_72h else None
+            cur_fz = cur_slot.get("freezing_m") if cur_slot else None
+            cur_peak_temp = (
+                interpolate_upper_temp_at_ele(cur_slot.get("levels"), ele_m)
+                if cur_slot
+                else None
+            )
+
+            min_fz_72h = None
+            min_fz_72h_time = ""
+            min_t700_72h = None
+            min_peak_temp_72h = None
+            direct_snow_72h = 0.0
+            est_snow_72h = 0.0
+            has_sleet_72h = False
+            timeline_72h = []
+
+            for sl in slots_72h:
+                fz = sl.get("freezing_m")
+                levels = sl.get("levels") or {}
+                t700 = (levels.get("700hPa") or {}).get("temp")
+                pk_t = interpolate_upper_temp_at_ele(levels, ele_m)
+                s_cm = sl.get("snowfall_cm") or 0.0
+                p_mm = sl.get("precip_mm") or 0.0
+
+                if fz is not None and (min_fz_72h is None or fz < min_fz_72h):
+                    min_fz_72h = fz
+                    min_fz_72h_time = sl.get("time") or ""
+                if t700 is not None and (min_t700_72h is None or t700 < min_t700_72h):
+                    min_t700_72h = t700
+                if pk_t is not None and (min_peak_temp_72h is None or pk_t < min_peak_temp_72h):
+                    min_peak_temp_72h = pk_t
+
+                direct_snow_72h += s_cm
+                is_snow_cold = (fz is not None and ele_m >= fz - 150) or (
+                    pk_t is not None and pk_t <= 1.0
+                )
+                is_sleet_cold = (fz is not None and ele_m >= fz - 400) or (
+                    pk_t is not None and pk_t <= 2.5
+                )
+
+                slot_est_snow = 0.0
+                if s_cm > 0.0:
+                    slot_est_snow = max(s_cm, p_mm) if (p_mm > 0.0 and is_snow_cold) else s_cm
+                elif p_mm >= 0.1 and is_snow_cold:
+                    # 高山網格常低估峰頂高度，0°C 線附近降水以約 1mm ≈ 1cm 估算潛在降雪
+                    slot_est_snow = p_mm
+                est_snow_72h += slot_est_snow
+
+                if p_mm >= 0.1 and is_sleet_cold:
+                    has_sleet_72h = True
+
+                timeline_72h.append(
+                    {
+                        "time": sl.get("time") or "",
+                        "freezing_m": fz,
+                        "temp_700": t700,
+                        "peak_temp": pk_t,
+                        "precip_mm": sl.get("precip_mm"),
+                        "snow_cm": round(slot_est_snow, 1) if slot_est_snow > 0 else 0.0,
+                        "direct_snow_cm": sl.get("snowfall_cm"),
+                    }
+                )
+
+            min_fz_7d = None
+            min_fz_7d_time = ""
+            for sl in profile:
+                fz = sl.get("freezing_m")
+                if fz is not None and (min_fz_7d is None or fz < min_fz_7d):
+                    min_fz_7d = fz
+                    min_fz_7d_time = sl.get("time") or ""
+
+            direct_snow_72h = round(direct_snow_72h, 1)
+            est_snow_72h = round(est_snow_72h, 1)
+            has_freeze_72h = (
+                (min_fz_72h is not None and ele_m >= min_fz_72h - 150)
+                or (min_peak_temp_72h is not None and min_peak_temp_72h <= 1.0)
+            )
+
+            if direct_snow_72h >= 0.1 or est_snow_72h >= 0.2:
+                snow_risk = "snow"
+            elif has_sleet_72h:
+                snow_risk = "sleet"
+            elif has_freeze_72h:
+                snow_risk = "frost"
+            else:
+                snow_risk = "none"
+
+            if snow_risk in ("snow", "sleet"):
+                snow_peak_count += 1
+            if cur_fz is not None and (lowest_now_m is None or cur_fz < lowest_now_m):
+                lowest_now_m = cur_fz
+                lowest_now_peak = pk["name"]
+            if min_fz_72h is not None and (lowest_72h_m is None or min_fz_72h < lowest_72h_m):
+                lowest_72h_m = min_fz_72h
+                lowest_72h_peak = pk["name"]
+                lowest_72h_time = min_fz_72h_time
+
+            peaks_out.append(
+                {
+                    "id": pk["id"],
+                    "name": pk["name"],
+                    "region": pk["region"],
+                    "lat": pk["lat"],
+                    "lon": pk["lon"],
+                    "ele_m": pk["ele_m"],
+                    "ok": bool(profile),
+                    "error": "" if profile else (om_err or "暫無高空資料"),
+                    "current_freezing_m": cur_fz,
+                    "current_peak_temp": cur_peak_temp,
+                    "min_freezing_72h_m": min_fz_72h,
+                    "min_freezing_72h_time": min_fz_72h_time,
+                    "min_freezing_7d_m": min_fz_7d,
+                    "min_freezing_7d_time": min_fz_7d_time,
+                    "min_temp_700hpa_72h": min_t700_72h,
+                    "min_peak_temp_72h": min_peak_temp_72h,
+                    "direct_snow_cm_72h": direct_snow_72h,
+                    "est_snow_cm_72h": est_snow_72h,
+                    "max_snow_depth_cm": max_depth_cm,
+                    "snow_risk": snow_risk,
+                    "timeline_72h": timeline_72h,
+                }
+            )
+
+        return json_response(
+            {
+                "ok": True,
+                "model": model_key,
+                "model_label": OPEN_METEO_MODELS[model_key]["label"],
+                "generated_at": datetime.now(TW_TZ).isoformat(),
+                "summary": {
+                    "lowest_now_m": lowest_now_m,
+                    "lowest_now_peak": lowest_now_peak,
+                    "lowest_72h_m": lowest_72h_m,
+                    "lowest_72h_peak": lowest_72h_peak,
+                    "lowest_72h_time": lowest_72h_time,
+                    "snow_peak_count": snow_peak_count,
+                },
+                "peaks": peaks_out,
             }
         )
 
@@ -3184,6 +3462,7 @@ class Default(WorkerEntrypoint):
         risk = evaluate_canyon_rain_risk(nearest_rain, nearest_weather, local_alerts)
         cloud_profile = parse_open_meteo_cloud_profile(om_data) if om_data else []
         om_hourly_precip, om_daily_precip = extract_open_meteo_precip_maps(om_data)
+        om_hourly_snow, om_daily_snow, om_max_snow_depth_cm = extract_open_meteo_snow_maps(om_data)
 
         cwa_errors = [e for e in (a03_err, a01_err, a02_err) if e and e != "尚未設定 CWA_API_KEY"]
 
@@ -3207,6 +3486,9 @@ class Default(WorkerEntrypoint):
                 "cloud_profile": cloud_profile,
                 "open_meteo_hourly_precip": om_hourly_precip,
                 "open_meteo_daily_precip": om_daily_precip,
+                "open_meteo_hourly_snow": om_hourly_snow,
+                "open_meteo_daily_snow": om_daily_snow,
+                "open_meteo_max_snow_depth_cm": om_max_snow_depth_cm,
                 "warnings": {
                     "cwa": cwa_errors[0] if cwa_errors else "",
                     "wra": wra_err or "",
@@ -9031,6 +9313,8 @@ class Default(WorkerEntrypoint):
             return await self.handle_weather_point(request)
         if path == "/api/weather/models" and method == "GET":
             return await self.handle_weather_models(request)
+        if path == "/api/weather/snowline" and method == "GET":
+            return await self.handle_weather_snowline(request)
         if path == "/api/weather/search" and method == "GET":
             return await self.handle_weather_search_places(request)
         if path == "/api/weather/history" and method == "GET":

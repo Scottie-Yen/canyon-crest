@@ -16,10 +16,8 @@ import { useAuth } from "../composables/useAuth";
 
 const { isGuest } = useAuth();
 
-const activeMainTab = ref("weather"); // "weather" | "hydrology" | "cwa"
-const isPointTab = computed(
-  () => activeMainTab.value === "weather" || activeMainTab.value === "hydrology"
-);
+const activeMainTab = ref("point"); // "point"（定點查詢）| "cwa"（全台天氣觀測）
+const isPointTab = computed(() => activeMainTab.value === "point");
 
 // ===== 全台警特報與設定狀態 =====
 const overviewLoading = ref(false);
@@ -370,7 +368,52 @@ const townElevationM = ref(null);
 let pointQuerySeq = 0;
 
 const forecastMode = ref("3d"); // "3d" | "7d"
-const weatherReportTab = ref("forecast"); // "forecast" | "cloud"
+const weatherReportTab = ref("forecast"); // "forecast" | "cloud" | "hydrology"
+const isHydrologyView = computed(
+  () => activeMainTab.value === "point" && weatherReportTab.value === "hydrology"
+);
+const liveStationsExpanded = ref(false);
+const nearestLiveStation = computed(() => {
+  const list = pointData.value?.weather_stations || [];
+  return list.length ? list[0] : null;
+});
+const nearestStationEstTemp = computed(() => {
+  const st = nearestLiveStation.value;
+  const ptEle = effectiveElevationM.value;
+  if (!st || st.temp === null || st.temp === undefined || st.altitude_m === null || st.altitude_m === undefined) {
+    return null;
+  }
+  if (ptEle === null || ptEle === undefined) return null;
+  const deltaM = ptEle - Number(st.altitude_m);
+  if (Math.abs(deltaM) < 300) return null;
+  const est = Math.round((Number(st.temp) - (deltaM / 1000) * 6.0) * 10) / 10;
+  return { est, deltaM: Math.round(deltaM) };
+});
+function getStationRain1hVal(st) {
+  if (!st) return null;
+  if (st.rain_1h !== null && st.rain_1h !== undefined) return Number(st.rain_1h);
+  if (st.rain_now !== null && st.rain_now !== undefined) return Number(st.rain_now);
+  return null;
+}
+function getStationLiveBadge(st) {
+  if (!st) return { text: "—", tone: "neutral" };
+  const wx = String(st.weather || "").trim();
+  const r1 = getStationRain1hVal(st);
+  const t = st.temp !== null && st.temp !== undefined ? Number(st.temp) : null;
+  if (wx.includes("雪") || wx.includes("霰") || wx.includes("冰")) {
+    return { text: `❄️ ${wx}`, tone: "snow" };
+  }
+  if (wx.includes("雨") || (r1 !== null && r1 > 0)) {
+    if (t !== null && t <= 1.5) {
+      return { text: `🌨️ ${wx && wx !== "不明" ? wx : "降水"}・近冰點`, tone: "snow" };
+    }
+    return { text: `🌧️ ${wx && wx !== "不明" ? wx : "有雨"}`, tone: "rain" };
+  }
+  if (t !== null && t <= 1.0) {
+    return { text: `🧊 ${wx && wx !== "不明" ? wx : "低溫結冰"}`, tone: "snow" };
+  }
+  return { text: wx && wx !== "不明" ? wx : "無明顯降雨", tone: "neutral" };
+}
 const cloudRangeMode = ref("3d"); // "3d" | "7d"
 const cloudTimeIdx = ref(0);
 const selectedOmModel = ref("best_match");
@@ -1679,7 +1722,7 @@ function selectSnowlineModel(mk) {
 
 async function jumpToSnowPeakForecast(peak) {
   if (!peak) return;
-  activeMainTab.value = "weather";
+  activeMainTab.value = "point";
   weatherReportTab.value = "forecast";
   await nextTick();
   queryCoordinate(peak.lat, peak.lon, peak.name, "高山雪線指標", true, false);
@@ -1874,9 +1917,9 @@ function getCoordKey(lat, lon) {
 
 function syncMapModeVisuals() {
   if (!mapInstance) return;
-  const isHydro = activeMainTab.value === "hydrology";
+  const isHydro = isHydrologyView.value;
 
-  // 1. 集水區水系圖層：僅「定點水文查詢」顯示，「定點天氣查詢」隱藏
+  // 1. 集水區水系圖層：僅「水文／集水區」子分頁顯示，天氣預報／雲霧與風隱藏
   if (catchmentOverlay) {
     if (isHydro) {
       if (!mapInstance.hasLayer(catchmentOverlay)) {
@@ -1887,7 +1930,7 @@ function syncMapModeVisuals() {
     }
   }
 
-  // 2. 測站標記（氣象／雨量／水位站）：僅「定點水文查詢」顯示
+  // 2. 測站標記（氣象／雨量／水位站）：預設僅「水文／集水區」顯示
   if (isHydro) {
     renderStationsOnMap();
   } else if (stationsLayerGroup) {
@@ -1895,7 +1938,7 @@ function syncMapModeVisuals() {
     stationMarkerMap = new Map();
   }
 
-  // 3. 點位集水區面積標籤與等值集水圓：僅「定點水文查詢」顯示
+  // 3. 點位集水區面積標籤與等值集水圓：僅「水文／集水區」顯示
   if (isHydro && selectedPoint.value && catchmentData.value?.ok) {
     updateTargetCatchmentTooltip(catchmentData.value);
     renderFunnelCircle(
@@ -2248,6 +2291,9 @@ function fitAllStationsOnMap() {
 
 function focusStationOnMap(station, kind = "") {
   if (!mapInstance || !selectedPoint.value || !station?.lat || !station?.lon) return;
+  if (stationMarkerMap.size === 0 && pointData.value) {
+    renderStationsOnMap();
+  }
   const bounds = L.latLngBounds([
     [selectedPoint.value.lat, selectedPoint.value.lon],
     [station.lat, station.lon]
@@ -2370,6 +2416,7 @@ async function queryCoordinate(
   catchmentCoordKey.value = "";
   catchmentLoading.value = false;
   pointElevationM.value = null;
+  liveStationsExpanded.value = false;
 
   renderPointOnMap(lat, lon, shouldPan);
   syncMapModeVisuals();
@@ -2379,12 +2426,12 @@ async function queryCoordinate(
       ? loadOpenMeteoModels(true)
       : Promise.resolve();
 
-  // 定點水文查詢：讀取集水區觀察員 RGB 圖磚（含集水面積＋20m DTM 海拔）
-  // 定點天氣查詢：不產生集水區，僅快速取 20m DTM 海拔供氣溫校正與登山高度層對應
+  // 水文／集水區分頁：讀取集水區觀察員 RGB 圖磚（含集水面積＋20m DTM 海拔）
+  // 天氣預報／雲霧與風分頁：不產生集水區，僅快速取 20m DTM 海拔供氣溫校正與登山高度層對應
   pointLoading.value = true;
 
   const terrainPromise =
-    activeMainTab.value === "hydrology"
+    isHydrologyView.value
       ? fetchCatchmentForCurrentPoint(seq)
       : sampleElevationOnly(lat, lon)
           .then((ele) => {
@@ -2937,7 +2984,7 @@ async function openSnapshotReplay(snapSummary) {
 
     // 盡量留在原本所在的頁籤，僅當目前頁籤在此快照無資料時才切到有資料的頁籤
     if (activeMainTab.value === "cwa" && !hasCharts && hasPoint) {
-      activeMainTab.value = "weather";
+      activeMainTab.value = "point";
     } else if (isPointTab.value && !hasPoint && hasCharts) {
       activeMainTab.value = "cwa";
     }
@@ -3094,7 +3141,7 @@ async function deleteWeatherSnapshot(snap) {
 }
 
 watch(activeMainTab, async (tab) => {
-  if (tab === "weather" || tab === "hydrology") {
+  if (tab === "point") {
     await nextTick();
     if (!mapInstance) {
       initPointMap();
@@ -3105,9 +3152,16 @@ watch(activeMainTab, async (tab) => {
       }
       syncMapModeVisuals();
     }
-    if (tab === "hydrology" && selectedPoint.value && !activeSnapshot.value) {
+    if (isHydrologyView.value && selectedPoint.value && !activeSnapshot.value) {
       fetchCatchmentForCurrentPoint();
     }
+  }
+});
+
+watch(weatherReportTab, (subTab) => {
+  syncMapModeVisuals();
+  if (subTab === "hydrology" && selectedPoint.value && !activeSnapshot.value) {
+    fetchCatchmentForCurrentPoint();
   }
 });
 
@@ -3259,30 +3313,18 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 三大主頁籤（快照模式下僅開放該快照有封存的分頁） -->
+    <!-- 兩大主頁籤（快照模式下僅開放該快照有封存的分頁） -->
     <div class="main-tab-bar" role="tablist" aria-label="氣象與水文功能分類">
       <button
         type="button"
         role="tab"
-        :aria-selected="activeMainTab === 'weather'"
+        :aria-selected="activeMainTab === 'point'"
         :disabled="isSnapshotMode && !snapshotHasPoint"
-        :title="isSnapshotMode && !snapshotHasPoint ? '此快照未封存定點天氣資料' : ''"
-        :class="['main-tab-btn', { active: activeMainTab === 'weather' }]"
-        @click="(!isSnapshotMode || snapshotHasPoint) && (activeMainTab = 'weather')"
+        :title="isSnapshotMode && !snapshotHasPoint ? '此快照未封存定點查詢資料' : ''"
+        :class="['main-tab-btn', { active: activeMainTab === 'point' }]"
+        @click="(!isSnapshotMode || snapshotHasPoint) && (activeMainTab = 'point')"
       >
-        定點天氣查詢
-        <template v-if="isSnapshotMode && !snapshotHasPoint">（無快照）</template>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="activeMainTab === 'hydrology'"
-        :disabled="isSnapshotMode && !snapshotHasPoint"
-        :title="isSnapshotMode && !snapshotHasPoint ? '此快照未封存定點水文資料' : ''"
-        :class="['main-tab-btn', { active: activeMainTab === 'hydrology' }]"
-        @click="(!isSnapshotMode || snapshotHasPoint) && (activeMainTab = 'hydrology')"
-      >
-        定點水文查詢
+        定點查詢
         <template v-if="isSnapshotMode && !snapshotHasPoint">（無快照）</template>
       </button>
       <button
@@ -3302,7 +3344,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- =================================================== -->
-    <!-- 分頁三：全台天氣觀測（雷達／雨量／預報／氣壓／水氣／雪線／衛星／波浪／颱風） -->
+    <!-- 分頁二：全台天氣觀測（雷達／雨量／預報／氣壓／水氣／雪線／衛星／波浪／颱風） -->
     <!-- =================================================== -->
     <section v-show="activeMainTab === 'cwa'" class="overview-panel">
       <div class="cat-strip">
@@ -4096,15 +4138,15 @@ onBeforeUnmount(() => {
               </template>
               <span v-else class="coord-placeholder">
                 {{
-                  activeMainTab === "hydrology"
+                  isHydrologyView
                     ? "直接點擊地圖任意位置，即可查詢測站雨量、水位與集水區面積"
-                    : "直接點擊地圖任意位置，即可查詢 7 天戶外行前預報與高空雲霧風速"
+                    : "直接點擊地圖任意位置，即可查詢即時觀測站、7 天天氣預報與高空雲霧風速"
                 }}
               </span>
             </div>
             <div class="map-bar-btns">
               <button
-                v-if="activeMainTab === 'hydrology' && selectedPoint && pointData"
+                v-if="isHydrologyView && selectedPoint && pointData"
                 type="button"
                 class="btn btn-sm btn-outline"
                 title="縮放地圖同時檢視查詢點與所有鄰近測站"
@@ -4125,7 +4167,7 @@ onBeforeUnmount(() => {
 
           <div ref="mapContainerRef" class="leaflet-box"></div>
 
-          <div v-if="activeMainTab === 'hydrology'" class="map-legend-bar">
+          <div v-if="isHydrologyView" class="map-legend-bar">
             <span><i class="lg-dot lg-weather"></i> 氣 氣象站</span>
             <span><i class="lg-dot lg-rain"></i> 雨 純雨量站</span>
             <span><i class="lg-dot lg-wra"></i> 水 水利署水位站</span>
@@ -4149,8 +4191,161 @@ onBeforeUnmount(() => {
           <template v-else>
             <p v-if="pointError" class="error-banner">{{ pointError }}</p>
 
-            <!-- 分頁二：定點水文查詢（風險燈號＋集水區＋氣象／純雨量站＋水利署水位站） -->
-            <template v-if="activeMainTab === 'hydrology'">
+            <!-- 頂部精簡「即時觀測站」實況卡（於天氣預報／雲霧與風常駐，一查點位先看當下幾度與是否下雨） -->
+            <div v-if="weatherReportTab !== 'hydrology'" class="live-obs-card">
+              <div class="live-obs-head">
+                <div class="live-obs-title-wrap">
+                  <span class="live-obs-pill">即時觀測站</span>
+                  <template v-if="nearestLiveStation">
+                    <button
+                      type="button"
+                      class="live-obs-name-btn"
+                      title="於地圖上定位此觀測站"
+                      @click="focusStationOnMap(nearestLiveStation)"
+                    >
+                      {{ nearestLiveStation.name }}
+                    </button>
+                    <span class="live-obs-loc">
+                      距 {{ nearestLiveStation.distance_km }} km · 海拔 {{ formatNum(nearestLiveStation.altitude_m, "m") }}
+                    </span>
+                  </template>
+                </div>
+                <div class="live-obs-actions">
+                  <span v-if="nearestLiveStation?.obs_time" class="live-obs-time">
+                    {{ formatObsTime(nearestLiveStation.obs_time) }}
+                  </span>
+                  <button
+                    v-if="(pointData?.weather_stations?.length || 0) > 1"
+                    type="button"
+                    class="live-obs-toggle-btn"
+                    @click="liveStationsExpanded = !liveStationsExpanded"
+                  >
+                    {{ liveStationsExpanded ? "收合" : `展開 ${pointData.weather_stations.length} 站` }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="pointLoading && !pointData" class="live-obs-empty">
+                載入鄰近即時觀測站中...
+              </div>
+              <div v-else-if="!cwaConfigured" class="live-obs-empty">
+                設定 <code>CWA_API_KEY</code> 後即顯示鄰近即時觀測站當下氣溫與降雨實況。
+              </div>
+              <div v-else-if="!nearestLiveStation" class="live-obs-empty">
+                查無鄰近氣象觀測站資料。
+              </div>
+              <template v-else>
+                <div class="live-obs-metrics">
+                  <div class="live-obs-metric">
+                    <span class="live-obs-label">當下實測氣溫</span>
+                    <strong
+                      :class="[
+                        'live-obs-val',
+                        nearestLiveStation.temp !== null && nearestLiveStation.temp <= 3 ? 'val-cold' : ''
+                      ]"
+                    >
+                      {{ formatNum(nearestLiveStation.temp, "°C") }}
+                    </strong>
+                    <span class="live-obs-sub">
+                      <template v-if="nearestStationEstTemp">
+                        點位推估約 {{ nearestStationEstTemp.est }}°C
+                      </template>
+                      <template v-else>
+                        今日 {{ formatNum(nearestLiveStation.temp_low, "°") }}～{{ formatNum(nearestLiveStation.temp_high, "°") }}
+                      </template>
+                    </span>
+                  </div>
+                  <div class="live-obs-metric">
+                    <span class="live-obs-label">現場天氣／降雨</span>
+                    <strong
+                      :class="[
+                        'live-obs-val',
+                        getStationLiveBadge(nearestLiveStation).tone === 'snow'
+                          ? 'val-ice'
+                          : getStationLiveBadge(nearestLiveStation).tone === 'rain'
+                            ? 'val-rain'
+                            : ''
+                      ]"
+                    >
+                      {{ getStationLiveBadge(nearestLiveStation).text }}
+                    </strong>
+                    <span class="live-obs-sub">
+                      近 1h：{{ formatNum(getStationRain1hVal(nearestLiveStation), " mm") }}
+                    </span>
+                  </div>
+                  <div class="live-obs-metric">
+                    <span class="live-obs-label">濕度／風速</span>
+                    <strong class="live-obs-val">
+                      {{ formatNum(nearestLiveStation.humidity, "%") }}
+                    </strong>
+                    <span class="live-obs-sub">
+                      風速 {{ formatNum(nearestLiveStation.wind_speed, " m/s") }}
+                    </span>
+                  </div>
+                </div>
+
+                <!-- 展開其餘鄰近觀測站（第 2～3 站） -->
+                <div v-if="liveStationsExpanded && pointData.weather_stations.length > 1" class="live-obs-more">
+                  <div
+                    v-for="(st, idx) in pointData.weather_stations.slice(1)"
+                    :key="st.name"
+                    class="live-obs-more-row"
+                    @click="focusStationOnMap(st)"
+                  >
+                    <div class="live-obs-more-left">
+                      <span class="rank-num">氣{{ idx + 2 }}</span>
+                      <strong>{{ st.name }}</strong>
+                      <span class="live-obs-more-sub">
+                        {{ st.distance_km }}km · {{ formatNum(st.altitude_m, "m") }}
+                      </span>
+                    </div>
+                    <div class="live-obs-more-right">
+                      <strong :class="st.temp !== null && st.temp <= 3 ? 'val-cold' : ''">
+                        {{ formatNum(st.temp, "°C") }}
+                      </strong>
+                      <span class="live-obs-more-wx">{{ getStationLiveBadge(st).text }}</span>
+                      <span class="live-obs-more-rain">
+                        1h {{ formatNum(getStationRain1hVal(st), "mm") }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+            <!-- 定點查詢三大子分頁：天氣預報／雲霧與風／水文與集水區 -->
+            <div class="report-tab-bar" role="tablist" aria-label="定點資訊分類">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="weatherReportTab === 'forecast'"
+                :class="['report-tab-btn', { active: weatherReportTab === 'forecast' }]"
+                @click="weatherReportTab = 'forecast'"
+              >
+                天氣預報
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="weatherReportTab === 'cloud'"
+                :class="['report-tab-btn', { active: weatherReportTab === 'cloud' }]"
+                @click="weatherReportTab = 'cloud'"
+              >
+                雲霧與風
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="weatherReportTab === 'hydrology'"
+                :class="['report-tab-btn', { active: weatherReportTab === 'hydrology' }]"
+                @click="weatherReportTab = 'hydrology'"
+              >
+                水文／集水區
+              </button>
+            </div>
+
+            <!-- 子分頁 3：水文／集水區（風險燈號＋集水區＋氣象／純雨量站完整累積雨量＋水利署水位站） -->
+            <template v-if="weatherReportTab === 'hydrology'">
             <!-- 1. 溪降／溯溪雨量風險燈號卡 -->
             <div
               v-if="pointData?.risk && cwaConfigured"
@@ -4378,35 +4573,12 @@ onBeforeUnmount(() => {
             </div>
             </template>
 
-            <!-- 分頁一：定點天氣查詢（戶外行前預報／雲霧與風，不含集水區） -->
-            <template v-else>
-              <div class="report-tab-bar" role="tablist" aria-label="定點天氣資訊分類">
-                <button
-                  type="button"
-                  role="tab"
-                  :aria-selected="weatherReportTab === 'forecast'"
-                  :class="['report-tab-btn', { active: weatherReportTab === 'forecast' }]"
-                  @click="weatherReportTab = 'forecast'"
-                >
-                  戶外行前預報
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  :aria-selected="weatherReportTab === 'cloud'"
-                  :class="['report-tab-btn', { active: weatherReportTab === 'cloud' }]"
-                  @click="weatherReportTab = 'cloud'"
-                >
-                  雲霧與風
-                </button>
-              </div>
-
-              <!-- 子分頁 1：戶外行前預報（固定 7 天：前 3 天逐 3h ＋ 第 4～7 天早晚） -->
-              <div v-if="weatherReportTab === 'forecast'" class="report-card">
+            <!-- 子分頁 1：天氣預報（固定 7 天：前 3 天逐 3h ＋ 第 4～7 天早晚） -->
+            <div v-else-if="weatherReportTab === 'forecast'" class="report-card">
               <div class="card-head-row">
                 <div>
                   <h2 class="card-title">
-                    戶外行前預報（未來 7 天）
+                    天氣預報（未來 7 天）
                     <span v-if="activeForecast?.town" class="forecast-loc">
                       （基準：{{ activeForecast.county }}{{ activeForecast.town }}）
                     </span>
@@ -4949,7 +5121,6 @@ onBeforeUnmount(() => {
                 </p>
               </template>
             </div>
-            </template>
           </template>
         </div>
       </div>
@@ -10200,6 +10371,205 @@ onBeforeUnmount(() => {
   }
   .snow-peak-metrics {
     padding: 6px;
+  }
+}
+
+/* ===== 頂部精簡「即時觀測站」實況卡 ===== */
+.live-obs-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #0284c7;
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.live-obs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.live-obs-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.live-obs-pill {
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.live-obs-name-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #0f172a;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: #cbd5e1;
+  text-underline-offset: 2px;
+}
+
+.live-obs-name-btn:hover {
+  color: #0284c7;
+  text-decoration-color: #0284c7;
+}
+
+.live-obs-loc {
+  font-size: 0.74rem;
+  color: #64748b;
+}
+
+.live-obs-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-obs-time {
+  font-size: 0.72rem;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.live-obs-toggle-btn {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  border-radius: 7px;
+  padding: 2px 8px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.live-obs-toggle-btn:hover {
+  border-color: #0284c7;
+  color: #0369a1;
+  background: #f0f9ff;
+}
+
+.live-obs-empty {
+  font-size: 0.82rem;
+  color: #64748b;
+}
+
+.live-obs-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.live-obs-metric {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.live-obs-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.live-obs-val {
+  font-size: 1rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.25;
+  word-break: break-word;
+}
+
+.live-obs-sub {
+  font-size: 0.71rem;
+  color: #475569;
+}
+
+.live-obs-more {
+  border-top: 1px dashed #e2e8f0;
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-obs-more-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.live-obs-more-row:hover {
+  border-color: #7dd3fc;
+  background: #f0f9ff;
+}
+
+.live-obs-more-left,
+.live-obs-more-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.live-obs-more-sub {
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.live-obs-more-wx {
+  font-size: 0.75rem;
+  color: #334155;
+}
+
+.live-obs-more-rain {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #0369a1;
+}
+
+@media (max-width: 640px) {
+  .live-obs-card {
+    padding: 10px 12px;
+  }
+  .live-obs-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .live-obs-metric {
+    padding: 7px 7px;
+  }
+  .live-obs-val {
+    font-size: 0.9rem;
   }
 }
 </style>
